@@ -64,8 +64,19 @@ wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
 check(hashlib.sha256(wrapper.read_bytes()).hexdigest() ==
       "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8", "Wrapper JAR checksum mismatch")
 properties = (root / "gradle/wrapper/gradle-wrapper.properties").read_text()
-check("distributionSha256Sum=d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228" in properties,
+distribution_url = re.search(r"^distributionUrl=(.+)$", properties, re.M)
+declared_sum = re.search(r"^distributionSha256Sum=([0-9a-f]{64})$", properties, re.M)
+check(distribution_url is not None and declared_sum is not None,
       "Missing distribution checksum")
+# Pin known-good Gradle distributions; a bump must add its published .sha256 here.
+DISTRIBUTION_SUMS = {
+    "gradle-9.9.1-bin.zip": "d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228",
+    "gradle-9.9.3-bin.zip": "4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b",
+}
+distribution_name = distribution_url.group(1).rstrip("/").rsplit("/", 1)[-1] if distribution_url else ""
+check(distribution_name in DISTRIBUTION_SUMS, f"Unpinned Gradle distribution {distribution_name}")
+check(declared_sum.group(1) == DISTRIBUTION_SUMS[distribution_name],
+      "Distribution checksum does not match the published one")
 check((root / "gradlew").read_text().startswith("#!/bin/sh"), "Invalid Unix wrapper")
 manifest = (root / "app/src/main/AndroidManifest.xml").read_text()
 check("LEANBACK_LAUNCHER" in manifest and "android.hardware.touchscreen" in manifest, "Missing TV manifest")
