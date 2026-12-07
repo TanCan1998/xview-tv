@@ -83,7 +83,7 @@
     <string name="welcome">你的关注，清晰呈现</string>
     <string name="welcome_subtitle">登录后探索已关注账号的视频</string>
     <string name="welcome_phone">点击右上角设置，在账号与登录中填写完整 Cookie。</string>
-    <string name="welcome_tv">打开下方的设置，在已保存账号中添加账号并扫码。</string>
+    <string name="welcome_tv">打开下方的设置，进入「账号与登录」，选择「添加账号」后扫码。</string>
     <string name="restoring">正在恢复安全会话…</string>
     <string name="restore_failed">会话读取失败，请在设置重新登录。</string>
     <string name="following">正在关注 / 发现精彩瞬间</string>
