@@ -96,8 +96,9 @@ activity = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/MainActivit
 player = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/TvPlayerSurface.kt").read_text()
 viewer = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/MediaViewer.kt").read_text()
 home = (root / "feature/home/src/main/kotlin/io/github/tancan1998/xviewtv/feature/home/HomeScreen.kt").read_text()
-check("override fun dispatchKeyEvent" in activity and "KeyEvent.KEYCODE_MENU" in activity and
-      "KEYCODE_MENU" not in shell and "Key.DirectionUp -> { settingsVisible = true" not in shell,
+check("window.callback = menuCallback" in activity and "override fun dispatchKeyEvent" in activity and
+      "KeyEvent.KEYCODE_MENU" in activity and "KEYCODE_MENU" not in shell and
+      "Key.DirectionUp -> { settingsVisible = true" not in shell,
       "TV Menu must reach Settings independently of Compose focus")
 check("Modifier.focusRequester(welcomeFocus)" in shell and "welcomeFocus.requestFocus()" in shell,
       "TV welcome must provide a focused Settings entry")

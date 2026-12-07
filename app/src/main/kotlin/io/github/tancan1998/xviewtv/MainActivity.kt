@@ -2,19 +2,24 @@ package io.github.tancan1998.xviewtv
 
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import io.github.tancan1998.xviewtv.core.designsystem.XViewTheme
 
 class MainActivity : ComponentActivity() {
-    private var onMenuPress: (() -> Boolean)? = null
-    private var menuPressHandled = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val registerMenuHandler: ((() -> Boolean)?) -> Unit = { onMenuPress = it }
+        val menuCallback = MenuWindowCallback(window.callback)
+        window.callback = menuCallback
+        val registerMenuHandler: ((() -> Boolean)?) -> Unit = { menuCallback.onMenuPress = it }
         setContent { AppLocale { XViewTheme { AppContent(registerMenuHandler) } } }
     }
+}
+
+private class MenuWindowCallback(private val delegate: Window.Callback) : Window.Callback by delegate {
+    var onMenuPress: (() -> Boolean)? = null
+    private var menuPressHandled = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
@@ -29,6 +34,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return delegate.dispatchKeyEvent(event)
     }
 }
