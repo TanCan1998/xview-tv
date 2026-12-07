@@ -14,10 +14,9 @@ import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 
 @Composable
-fun AppContent() {
+internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
     val ui = rememberStrings()
-    val tv = isTelevision()
-    AppShell { account, proxy ->
+    AppShell(registerMenuHandler) { account, proxy ->
         val mediaOverlay = LocalMediaOverlay.current
         val context = LocalContext.current.applicationContext
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -27,9 +26,7 @@ fun AppContent() {
             lifecycle.addObserver(observer)
             onDispose { lifecycle.removeObserver(observer) }
         }
-        if (account == null) DetailPage(ui(UiR.string.welcome), ui(UiR.string.welcome_subtitle)) {
-            Text(ui(if (tv) UiR.string.welcome_tv else UiR.string.welcome_phone))
-        } else key(account.id) { if (started) {
+        key(account.id) { if (started) {
             var client by remember(account, proxy) { mutableStateOf<XWebClient?>(null) }
             val owned = remember(account, proxy) { java.util.concurrent.atomic.AtomicReference<XWebClient?>(null) }
             val images = remember(account, proxy) { MediaImages(proxy) }
