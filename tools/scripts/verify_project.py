@@ -92,10 +92,15 @@ for name in ["README.md", "README_zh-CN.md", "LICENSE", "NOTICE", "AGENTS.md", "
 design = (root / "docs/design/xview-tv.md").read_text()
 check("局域网" in design and "API23" in design and "设置" in design, "Missing current login/UI/storage design")
 shell = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/AppShell.kt").read_text()
+activity = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/MainActivity.kt").read_text()
 player = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/TvPlayerSurface.kt").read_text()
 viewer = (root / "app/src/main/kotlin/io/github/tancan1998/xviewtv/MediaViewer.kt").read_text()
 home = (root / "feature/home/src/main/kotlin/io/github/tancan1998/xviewtv/feature/home/HomeScreen.kt").read_text()
-check("KEYCODE_MENU" in shell and "Key.DirectionUp -> { settingsVisible = true" not in shell, "TV Settings must use Menu, not global Up")
+check("override fun dispatchKeyEvent" in activity and "KeyEvent.KEYCODE_MENU" in activity and
+      "KEYCODE_MENU" not in shell and "Key.DirectionUp -> { settingsVisible = true" not in shell,
+      "TV Menu must reach Settings independently of Compose focus")
+check("Modifier.focusRequester(welcomeFocus)" in shell and "welcomeFocus.requestFocus()" in shell,
+      "TV welcome must provide a focused Settings entry")
 check("homeRegistry.restore()" in shell and "LocalTvHomeFocusRegistry" in shell, "TV Settings must restore the actual leaf focus target")
 check("useController = !tv" in viewer and "FOCUS_BLOCK_DESCENDANTS" in viewer, "TV native transport controls must stay hidden and unfocusable")
 check("TvPlaybackInputPolicy.shouldSeek" in player and "TvPlaybackInputPolicy.shouldToggle" in player, "Hidden TV controls require repeat-safe seek/OK")

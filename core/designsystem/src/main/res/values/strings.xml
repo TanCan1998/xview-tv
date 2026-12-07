@@ -83,7 +83,7 @@
     <string name="welcome">Your world, in focus</string>
     <string name="welcome_subtitle">Sign in to explore videos from accounts you follow</string>
     <string name="welcome_phone">Open Settings at the top right, then paste your complete Cookie under Account &amp; sign in.</string>
-    <string name="welcome_tv">Press Menu to reveal Settings, then open Saved accounts to add an account with a QR code.</string>
+    <string name="welcome_tv">Open Settings below, then open Saved accounts to add an account with a QR code.</string>
     <string name="restoring">Restoring secure session…</string>
     <string name="restore_failed">Could not restore session. Sign in again in Settings.</string>
     <string name="following">Following / Moments worth watching</string>

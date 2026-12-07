@@ -2,7 +2,6 @@ package io.github.tancan1998.xviewtv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +29,10 @@ private enum class Destination { HOME, ACCOUNTS, LOGIN, PROXY, SETTINGS }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun AppShell(home: @Composable (WebAccount?, io.github.tancan1998.xviewtv.core.network.ProxyConfig) -> Unit) {
+internal fun AppShell(
+    registerMenuHandler: ((() -> Boolean)?) -> Unit,
+    home: @Composable (WebAccount, io.github.tancan1998.xviewtv.core.network.ProxyConfig) -> Unit,
+) {
     val mediaOverlay = remember { mutableStateOf(false) }
     val ui = rememberStrings()
     val tv = isTelevision()
@@ -69,10 +71,36 @@ internal fun AppShell(home: @Composable (WebAccount?, io.github.tancan1998.xview
         else { go(Destination.HOME); settingsVisible = false }
     }
     val dismissSettings: () -> Unit = { settingsVisible = false }
-    LaunchedEffect(destination, settingsVisible) {
+    val currentAccount = account
+    val welcomeFocus = remember { FocusRequester() }
+    val showTvWelcome = tv && currentAccount == null && !restoring && !restoreFailed
+    val handleMenuPress by rememberUpdatedState<() -> Boolean> {
+        if (destination != Destination.HOME || mediaOverlay.value) {
+            false
+        } else {
+            if (settingsVisible) {
+                dismissSettings()
+            } else {
+                menuReturnFocus = homeRegistry.last
+                settingsVisible = true
+            }
+            true
+        }
+    }
+    if (tv) {
+        DisposableEffect(registerMenuHandler) {
+            registerMenuHandler { handleMenuPress() }
+            onDispose { registerMenuHandler(null) }
+        }
+    }
+    LaunchedEffect(destination, settingsVisible, showTvWelcome) {
         when {
             destination != Destination.HOME -> runCatching { pageFocus.requestFocus() }
             settingsVisible -> runCatching { settingsFocus.requestFocus() }
+            showTvWelcome -> {
+                menuReturnFocus = null
+                welcomeFocus.requestFocus()
+            }
             else -> {
                 val saved = menuReturnFocus
                 menuReturnFocus = null
@@ -85,12 +113,7 @@ internal fun AppShell(home: @Composable (WebAccount?, io.github.tancan1998.xview
         if (destination == Destination.HOME && settingsVisible) dismissSettings() else back()
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().onPreviewKeyEvent { event ->
-        if (tv && !mediaOverlay.value && destination == Destination.HOME && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                if (settingsVisible) dismissSettings() else { menuReturnFocus = homeRegistry.last; settingsVisible = true }
-            }
-            true
-        } else if (tv && settingsVisible && !mediaOverlay.value && destination == Destination.HOME &&
+        if (tv && settingsVisible && !mediaOverlay.value && destination == Destination.HOME &&
             event.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
             if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) dismissSettings()
             true
@@ -107,7 +130,17 @@ internal fun AppShell(home: @Composable (WebAccount?, io.github.tancan1998.xview
                             DetailPage(ui(UiR.string.app_title), ui(UiR.string.vault_unavailable)) {
                                 XButton(onClick = { restoreAttempt++ }) { Text(ui(UiR.string.vault_retry)) }
                             }
-                        } else home(account, proxy)
+                        } else if (currentAccount == null) {
+                            DetailPage(ui(UiR.string.welcome), ui(UiR.string.welcome_subtitle)) {
+                                Text(ui(if (tv) UiR.string.welcome_tv else UiR.string.welcome_phone))
+                                if (tv) {
+                                    XButton(
+                                        onClick = { go(Destination.SETTINGS) },
+                                        modifier = Modifier.focusRequester(welcomeFocus),
+                                    ) { Text(ui(UiR.string.settings)) }
+                                }
+                            }
+                        } else home(currentAccount, proxy)
                     }
                 }
                 Destination.ACCOUNTS -> AccountsPage(account, pageFocus, onAccount = {
