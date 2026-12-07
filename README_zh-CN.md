@@ -5,7 +5,7 @@
 <p align="center"><img src="docs/assets/branding/preview.png" width="960" alt="XView 电视与手机组合预览，个人内容已打码"></p>
 
 [![Android CI](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml/badge.svg)](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.0.1-72D7EA)](https://github.com/TanCan1998/xview-tv/releases/tag/v1.0.1)
+[![Version](https://img.shields.io/badge/version-1.0.2-72D7EA)](https://github.com/TanCan1998/xview-tv/releases/tag/v1.0.2)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-72D7EA)](docs/compatibility/android-tv.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -63,7 +63,7 @@ Debug APK：`app/build/outputs/apk/debug/app-debug.apk`，不是发布签名包�
 
 [路线图](docs/development/roadmap.md) · [兼容矩阵](docs/compatibility/android-tv.md) · [隐私](PRIVACY.md) · [贡献指南](CONTRIBUTING.md)
 
-[GitHub 源码](https://github.com/TanCan1998/xview-tv) · [下载 1.0.1](https://github.com/TanCan1998/xview-tv/releases/tag/v1.0.1)。Apache-2.0，第三方组件许可见[来源记录](licenses/third-party/README.md)。
+[GitHub 源码](https://github.com/TanCan1998/xview-tv) · [下载 1.0.2](https://github.com/TanCan1998/xview-tv/releases/tag/v1.0.2)。Apache-2.0，第三方组件许可见[来源记录](licenses/third-party/README.md)。
 
 ## 社区链接
 

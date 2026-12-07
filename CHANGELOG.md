@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 — 2026-12-07
+
+- Fix the TV first-run deadlock reported in #9: the signed-out welcome screen now shows a Settings button that takes initial D-pad focus, so Settings and QR sign-in are reachable without a saved account.
+- Dispatch the remote MENU shortcut through the Activity's window callback, so it opens and closes Settings on TV Home even when no Compose focus target exists. Restore home focus when the shortcut closes and delegate other keys unchanged.
+
 ## 1.0.1 — 2026-11-19
 
 - Accept complete browser Cookies containing JSON, quoted values and duplicate optional fields in both phone Settings and TV QR pairing. Only `auth_token` and `ct0` are used for login.
