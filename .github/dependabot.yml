@@ -4,6 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Compose 2026.11.01 and later ship animation-core 1.13.x, which requires
+      # minSdk 24. The project deliberately keeps minSdk 23 (Android 6.0).
+      # Re-enable this bump only together with a raised minSdk decision.
+      - dependency-name: androidx.compose:compose-bom
+        versions:
+          - ">=2026.11.01"
   - package-ecosystem: github-actions
     directory: /
     schedule:
