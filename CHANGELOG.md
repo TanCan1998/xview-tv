@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 — 2026-12-13
+
+- Fix the Following feed showing only one video: parse the current nested post entries and keep only video posts in the page window.
+- Fill the first screen with up to four additional pages while fewer than eight videos are available.
+- Restore global video search, liked videos, the following list and creator videos with the current X web queries. Query IDs and feature flags are read from each page at runtime; no IDs are pinned in the app.
+
 ## 1.0.3 — 2026-12-13
 
 - Restore Cookie sign-in for the updated X web account bootstrap on phones and Android TV.

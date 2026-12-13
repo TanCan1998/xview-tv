@@ -1,5 +1,19 @@
 # XView 本地接口实测（2026-11-17）
 
+## 新版网页查询（2026-12-13，1.0.4）
+
+X 网页改为流式预加载数据后，旧 queryId 全部失效。正式实现不再固定任何 ID：打开对应页面，从 `key:"查询ID{变量}",name:"查询名"` 读出当前 ID 与布尔特性开关，查询名固定为下表；找不到即报协议变化，不做猜测。受保护目录外的本地验证使用已授权会话。
+
+| 页面 | 页面路径 | 当前查询名 | 必需变量 | 实测首屏/续页 |
+|---|---|---|---|---|
+| 关注首页 | `/home` | HomeLatestTimelineQuery（从首页入口模块发现） | count、enableRanking=false、requestContext | 55/88 条视频，游标前进 |
+| 全站视频搜索 | `/search?q=…&f=live` | SearchByRawQuery | rawQuery、product=Latest、querySource、withMediaGridTweet=false | 20/20 条视频 |
+| 我的喜欢 | `/i/history/likes` | likesQuery | userId | 12/6 条视频 |
+| 关注列表 | `/$username/following` | followingQuery | screenName | 50/50 位 |
+| 博主视频 | `/$username` | UserOriginalsTimeline | screenName | 16/17 条视频 |
+
+所有请求均为同源 `GET /i/api/graphql/{id}/{查询名}?variables=…`，参数中并入页面提供的 `__relay_internal__pv__*` 特性开关。时间线普通条目为 `entry.content.content.tweet_results`，作者条目为 `entry.content.userResults.result`；游标字段为 `cursor_type`/`value`。首页仅在新增 MediaFilter 结果、首批不足 8 条时继续补页，最多 4 页。手机界面显示 29 条。凭据、账号 ID、游标和响应正文未导出。
+
 使用本机 XView 已保存且已授权的会话，在应用进程内直接运行 `XWebClient`；不启动页面，不导出 Cookie、不记录请求头、变量中的账号 ID、游标、响应正文或用户内容。当前账号实测，不承诺其他账号/未来网页版本永久可用。
 
 | 操作 | 动态发现的 queryId | 实测方法 | 首次结果 | 分页结果 |
