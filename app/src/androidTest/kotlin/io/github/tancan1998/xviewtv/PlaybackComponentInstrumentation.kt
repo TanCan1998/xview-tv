@@ -127,7 +127,7 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE repost saved session load\n") })
                 val vault = SessionVault(targetContext).load() ?: error("No saved session")
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE repost session loaded\n") })
-                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id) { evidence ->
+                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username) { evidence ->
                     sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") })
                 }
                 try {
@@ -135,14 +135,14 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                     val creators = client.following(request).items
                     var repostVideos = 0
                     for ((index, creator) in creators.take(5).withIndex()) {
-                        val first = client.authorTimeline(creator.id, request)
+                        val first = client.authorTimeline(creator, request)
                         fun count(page: io.github.tancan1998.xviewtv.core.model.Page<io.github.tancan1998.xviewtv.core.model.Post>): Int = page.items.count {
                             it.repostedPostId != null && it.media.any { media -> media is io.github.tancan1998.xviewtv.core.model.Video || media is io.github.tancan1998.xviewtv.core.model.AnimatedGif }
                         }
                         repostVideos += count(first)
                         passed("creator ${index + 1} timeline count=${first.items.size} repostVideos=${count(first)} more=${first.hasMore}")
                         if (first.hasMore) {
-                            val next = client.authorTimeline(creator.id, request.copy(cursor = first.nextCursor))
+                            val next = client.authorTimeline(creator, request.copy(cursor = first.nextCursor))
                             check(next.nextCursor != first.nextCursor)
                             repostVideos += count(next)
                             passed("creator ${index + 1} second page count=${next.items.size} repostVideos=${count(next)} cursor advanced")
@@ -158,7 +158,7 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE loading saved session\n") })
                 val vault = SessionVault(targetContext).load() ?: error("No saved session")
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE saved session loaded\n") })
-                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id) { evidence ->
+                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username) { evidence ->
                     sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") })
                 }
                 try {
@@ -179,10 +179,10 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                     }
                     var foundVideo = false
                     for (creator in following.items.take(4)) {
-                        val videos = client.authorVideos(creator.id, request)
+                        val videos = client.authorVideos(creator, request)
                         passed("real creator media count=${videos.items.size} more=${videos.hasMore}")
                         if (videos.hasMore) {
-                            val next = client.authorVideos(creator.id, request.copy(cursor = videos.nextCursor))
+                            val next = client.authorVideos(creator, request.copy(cursor = videos.nextCursor))
                             check(next.nextCursor != videos.nextCursor); passed("real creator cursor advances count=${next.items.size}")
                             foundVideo = foundVideo || next.items.isNotEmpty()
                         }

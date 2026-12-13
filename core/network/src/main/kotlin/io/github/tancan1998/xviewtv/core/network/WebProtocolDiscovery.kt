@@ -20,14 +20,26 @@ object WebProtocolDiscovery {
             .map { it.groupValues[1] }.filter(moduleName::matches).distinct()
             .map { "${MODULE_ROOT}assets/$it.js" }.take(12).toList()
 
-    internal data class RelayOperation(val id: String, val name: String, val providers: List<String>)
+    internal data class RelayOperation(val id: String, val name: String, val providers: Map<String, Boolean>)
+
+    internal fun preloadedOperation(html: String, name: String): RelayOperation? {
+        require(moduleName.matches(name))
+        val key = Regex("key:(\"[A-Za-z0-9_-]+\\{(?:\\\\.|[^\"\\\\]){0,12000}\"),name:\"$name\"").find(html)
+            ?.groupValues?.get(1) ?: return null
+        val value = org.json.JSONArray("[$key]").getString(0)
+        val id = value.substringBefore('{')
+        val variables = org.json.JSONObject(value.substring(id.length))
+        val providers = variables.keys().asSequence().filter { it.startsWith("__relay_internal__pv__") }
+            .mapNotNull { key -> (variables.opt(key) as? Boolean)?.let { key to it } }.toMap()
+        return RelayOperation(id, name, providers)
+    }
 
     internal fun relayOperation(js: String, name: String): RelayOperation? {
         require(moduleName.matches(name))
         val params = Regex("params:\\{id:[\"'`]([A-Za-z0-9_-]+)[\"'`],metadata:\\{[^}]*\\},name:[\"'`]$name[\"'`],operationKind:[\"'`]query[\"'`],text:null(?:,providedVariables:\\{([^}]*)\\})?\\}")
             .find(js) ?: return null
         val providers = Regex("(__relay_internal__pv__[a-zA-Z0-9_]+):").findAll(params.groupValues[2])
-            .map { it.groupValues[1] }.toList()
+            .associate { val key = it.groupValues[1]; key to (key == "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider") }
         return RelayOperation(params.groupValues[1], name, providers)
     }
 

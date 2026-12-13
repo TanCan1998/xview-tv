@@ -21,7 +21,8 @@ object WebTimelineParser {
             if (content.optString("cursorType", content.optString("cursor_type")).equals("Bottom", true)) {
                 cursor = content.optString("value").takeIf { it.isNotBlank() }; return
             }
-            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content") ?: content
+            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content")
+                ?: content.optJSONObject("content") ?: content
             if (item.has("promotedMetadata") || item.has("promoted_metadata")) return
             val result = item.optJSONObject("tweet_results")?.optJSONObject("result")
             result?.let { tweet(it) }?.let { posts[it.id] = it }
@@ -57,7 +58,8 @@ object WebTimelineParser {
             if (content.optString("cursorType", content.optString("cursor_type")).equals("Bottom", true)) {
                 cursor = content.optString("value").takeIf { it.isNotBlank() }; return
             }
-            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content") ?: content
+            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content")
+                ?: content.optJSONObject("content") ?: content
             if (item.has("promotedMetadata") || item.has("promoted_metadata")) return
             item.optJSONObject("user_results")?.optJSONObject("result")?.let(::author)?.let { users[it.id] = it }
             content.optJSONArray("items")?.objects()?.forEach { entry(it.optJSONObject("item") ?: it) }

@@ -7,5 +7,5 @@ interface VideoLibrary {
     suspend fun searchVideos(query: String, request: TimelineRequest): Page<Post>
     suspend fun likedVideos(request: TimelineRequest): Page<Post>
     suspend fun following(request: TimelineRequest): Page<Author>
-    suspend fun authorVideos(authorId: String, request: TimelineRequest): Page<Post>
+    suspend fun authorVideos(author: Author, request: TimelineRequest): Page<Post>
 }

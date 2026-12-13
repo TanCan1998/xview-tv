@@ -50,8 +50,15 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
         loading = true; message = ""
         try {
             val anchor = posts.firstOrNull()?.id
-            window.append(repository.getTimeline(TimelineRequest(limit = 40, cursor = window.cursor)))
-            posts = window.posts; hasMore = window.hasMore
+            var pages = 0
+            do {
+                val page = repository.getTimeline(TimelineRequest(limit = 40, cursor = window.cursor))
+                val videoPosts = FilterMedia()(page.items, filter)
+                window.append(page.copy(items = videoPosts))
+                posts = window.posts
+                hasMore = window.hasMore
+                pages++
+            } while (window.hasMore && posts.size < 8 && pages < 4)
             if (anchor != null && posts.none { it.id == anchor }) grid.scrollToItem(0)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ContentFailure) { message = ui.failure(failure.userMessage) }

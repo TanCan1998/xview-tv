@@ -197,7 +197,7 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
     val author = selected
     if (author != null) {
         val repository = remember(library, author.id) { object : TimelineRepository {
-            override suspend fun getTimeline(request: TimelineRequest) = library.authorVideos(author.id, request)
+            override suspend fun getTimeline(request: TimelineRequest) = library.authorVideos(author, request)
         } }
         HomeScreen(repository, translator, language, onMediaVisibility,
             title = ui(UiR.string.author_videos, author.displayName), header = {

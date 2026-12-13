@@ -16,9 +16,9 @@ import kotlin.coroutines.resumeWithException
 
 /** Account/config scoped; no Activity, global job, cookie jar, response or raw JSON retained. */
 class XWebClient internal constructor(private val http: OkHttpClient, private val session: WebSession,
-    private val accountId: String?, private val onEvidence: ((String) -> Unit)?) : TimelineRepository, VideoLibrary, PostTranslator, Closeable {
-    constructor(config: ProxyConfig, session: WebSession, accountId: String? = null,
-        onEvidence: ((String) -> Unit)? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence)
+    private val accountId: String?, private val onEvidence: ((String) -> Unit)?, private val accountHandle: String? = null) : TimelineRepository, VideoLibrary, PostTranslator, Closeable {
+    constructor(config: ProxyConfig, session: WebSession, accountId: String? = null, accountHandle: String? = null,
+        onEvidence: ((String) -> Unit)? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence, accountHandle)
     private val protocolLock = Mutex()
     private val protocols = java.util.concurrent.ConcurrentHashMap<String, Protocol>()
     @Volatile private var closed = false
@@ -72,7 +72,9 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
     }
     private var discoveryHtml: String? = null
     private var discoveredBearer: String? = null
-    private suspend fun discover(operation: String, rejected: Protocol? = null): Protocol = protocolLock.withLock {
+    private data class RelayRoute(val name: String, val url: HttpUrl)
+
+    private suspend fun discover(operation: String, rejected: Protocol? = null, route: RelayRoute? = null): Protocol = protocolLock.withLock {
         val cached = protocols[operation]
         val bearerFromCache = discoveredBearer
         if (cached != null && bearerFromCache != null) {
@@ -90,7 +92,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         onEvidence?.invoke("DISCOVERY home loaded operation=$operation")
         val entry = WebProtocolDiscovery.moduleEntry(html)
         if (entry != null) {
-            val found = discoverRelay(operation, html, entry)
+            val found = discoverRelay(html, entry, route)
             if (found == null) {
                 discoveryHtml = null
                 throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
@@ -130,18 +132,15 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         }
         found.copy(bearer = bearer).also { protocols[operation] = it }
     }
-    private suspend fun discoverRelay(operation: String, html: String, entry: String): Protocol? = coroutineScope {
-        val name = when (operation) {
-            "HomeLatestTimeline" -> "HomeLatestTimelineQuery"
-            else -> return@coroutineScope null
-        }
+    private suspend fun discoverRelay(html: String, entry: String, route: RelayRoute?): Protocol? = coroutineScope {
+        val name = route?.name ?: "HomeLatestTimelineQuery"
         suspend fun load(url: String): String = try {
             text(base(url, false).build(), 8L * 1024 * 1024)
         } catch (failure: WebHttpFailure) {
             if (failure.status != 404 && failure.status != 410) throw failure
             ""
         }
-        val entrySource = load(entry)
+        val entrySource = if (discoveredBearer == null || route == null) load(entry) else ""
         var bearer = discoveredBearer ?: WEB_BEARER.find(entrySource)?.value
         if (bearer == null) {
             for (url in WebProtocolDiscovery.moduleImports(entrySource)) {
@@ -151,6 +150,11 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         }
         val token = bearer ?: return@coroutineScope null
         discoveredBearer = token
+        if (route != null) {
+            val page = text(base(route.url.toString()).build())
+            return@coroutineScope WebProtocolDiscovery.preloadedOperation(page, name)
+                ?.let { Protocol(it.id, token, JSONObject(), JSONObject(), it) }
+        }
         var definition = WebProtocolDiscovery.relayOperation(entrySource, name)
         for (batch in WebProtocolDiscovery.preloadedModules(html).chunked(6)) {
             if (definition != null) break
@@ -159,13 +163,13 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         }
         definition?.let { Protocol(it.id, token, JSONObject(), JSONObject(), it) }
     }
-    private suspend fun readOperation(operation: String, request: (Protocol) -> Request): String {
-        val protocol = discover(operation)
+    private suspend fun readOperation(operation: String, route: RelayRoute? = null, request: (Protocol) -> Request): String {
+        val protocol = discover(operation, route = route)
         try {
             return text(request(protocol))
         } catch (failure: WebHttpFailure) {
             if (failure.status !in setOf(404, 405, 410)) throw failure
-            val refreshed = discover(operation, rejected = protocol)
+            val refreshed = discover(operation, rejected = protocol, route = route)
             try {
                 return text(request(refreshed))
             } catch (retryFailure: WebHttpFailure) {
@@ -179,7 +183,10 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             .put("latestControlAvailable", true).put("requestContext", if (request.cursor == null) "launch" else "scroll")
         request.cursor?.let { variables.put("cursor", it) }
         val response = readOperation("HomeLatestTimeline") { protocol ->
-            operationRequest("HomeLatestTimeline", variables, protocol)
+            val relay = JSONObject(variables.toString()).put("enableRanking", false)
+            relay.remove("includePromotedContent")
+            relay.remove("latestControlAvailable")
+            operationRequest("HomeLatestTimeline", variables, protocol, relay)
         }
         return withContext(Dispatchers.Default) {
             val json = JSONObject(response)
@@ -187,19 +194,14 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             WebTimelineParser.page(json)
         }
     }
-    private fun operationRequest(operation: String, variables: JSONObject, protocol: Protocol): Request {
+    private fun operationRequest(operation: String, variables: JSONObject, protocol: Protocol, relayVariables: JSONObject = variables): Request {
         val relay = protocol.relay
         val url = HttpUrl.Builder().scheme("https").host("x.com")
             .addPathSegments("i/api/graphql/${protocol.query}/${relay?.name ?: operation}")
         val usePost = relay == null && (operation == "HomeLatestTimeline" || operation == "SearchTimeline")
         if (relay != null) {
-            val supplied = JSONObject(variables.toString())
-            supplied.remove("includePromotedContent")
-            supplied.remove("latestControlAvailable")
-            supplied.put("enableRanking", false)
-            relay.providers.forEach { name ->
-                supplied.put(name, name == "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider")
-            }
+            val supplied = JSONObject(relayVariables.toString())
+            relay.providers.forEach { (name, enabled) -> supplied.put(name, enabled) }
             url.addQueryParameter("variables", supplied.toString())
         } else if (!usePost) {
             url.addQueryParameter("variables", variables.toString())
@@ -215,8 +217,8 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         }
         return request.build()
     }
-    private suspend fun query(operation: String, variables: JSONObject): JSONObject {
-        val raw = readOperation(operation) { protocol -> operationRequest(operation, variables, protocol) }
+    private suspend fun query(operation: String, variables: JSONObject, route: RelayRoute, relayVariables: JSONObject): JSONObject {
+        val raw = readOperation(operation, route) { protocol -> operationRequest(operation, variables, protocol, relayVariables) }
         return withContext(Dispatchers.Default) {
             val json = JSONObject(raw)
             val errors = json.optJSONArray("errors")
@@ -231,43 +233,57 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             json
         }
     }
-    private fun variables(request: TimelineRequest) = JSONObject().put("count", request.limit)
-        .put("includePromotedContent", false).apply { request.cursor?.let { put("cursor", it) } }
+    private fun relayVariables(request: TimelineRequest) = JSONObject().put("count", request.limit)
+        .apply { request.cursor?.let { put("cursor", it) } }
+
     private fun ownId(): String = accountId?.takeIf { it.matches(Regex("[0-9]{1,30}")) }
         ?: throw WebSessionFailure("无法确认当前账号身份，请重新登录。")
-    private suspend fun videoPage(operation: String, variables: JSONObject): Page<Post> =
-        withContext(Dispatchers.Default) { WebTimelineParser.page(query(operation, variables)).let { page ->
-            page.copy(items = page.items.mapNotNull { post ->
-                val media = post.media.filter { it is Video || it is AnimatedGif }
-                if (media.isEmpty()) null else post.copy(media = media)
-            })
-        } }
+
+    private fun webRoute(name: String, vararg path: String, parameters: Map<String, String> = emptyMap()): RelayRoute {
+        val url = HttpUrl.Builder().scheme("https").host("x.com")
+        path.forEach { url.addPathSegment(it) }
+        parameters.forEach { (key, value) -> url.addQueryParameter(key, value) }
+        return RelayRoute(name, url.build())
+    }
+
+    private fun Page<Post>.videos() = copy(items = items.mapNotNull { post ->
+        val media = post.media.filter { it is Video || it is AnimatedGif }
+        if (media.isEmpty()) null else post.copy(media = media)
+    })
+
     override suspend fun searchVideos(query: String, request: TimelineRequest): Page<Post> {
         val keyword = query.trim()
         require(keyword.isNotEmpty() && keyword.length <= 500 && keyword.none { it.isISOControl() })
-        return videoPage("SearchTimeline", variables(request).put("rawQuery", "($keyword) filter:videos")
-            .put("querySource", "typed_query").put("product", "Latest"))
+        val rawQuery = "($keyword) filter:videos"
+        val route = webRoute("SearchByRawQuery", "search", parameters = mapOf("q" to rawQuery, "f" to "live"))
+        val shared = relayVariables(request).put("rawQuery", rawQuery).put("querySource", "typed_query").put("product", "Latest")
+        val legacy = JSONObject(shared.toString()).put("includePromotedContent", false)
+        return WebTimelineParser.page(query("SearchTimeline", legacy, route, shared.put("withMediaGridTweet", false))).videos()
     }
-    override suspend fun likedVideos(request: TimelineRequest): Page<Post> = videoPage("Likes",
-        variables(request).put("userId", ownId()).put("withClientEventToken", false)
-            .put("withBirdwatchNotes", false).put("withVoice", true))
-    override suspend fun following(request: TimelineRequest): Page<Author> = withContext(Dispatchers.Default) {
-        WebTimelineParser.authors(query("Following", variables(request).put("userId", ownId())
-            .put("withSuperFollowsUserFields", true)))
+
+    override suspend fun likedVideos(request: TimelineRequest): Page<Post> {
+        val relay = relayVariables(request).put("userId", ownId())
+        val legacy = JSONObject(relay.toString()).put("includePromotedContent", false)
+            .put("withClientEventToken", false).put("withBirdwatchNotes", false).put("withVoice", true)
+        return WebTimelineParser.page(query("Likes", legacy, webRoute("likesQuery", "i", "history", "likes"), relay)).videos()
     }
-    override suspend fun authorVideos(authorId: String, request: TimelineRequest): Page<Post> {
-        require(authorId.matches(Regex("[0-9]{1,30}")))
-        return authorTimeline(authorId, request).let { page -> page.copy(items = page.items.mapNotNull { post ->
-            val videos = post.media.filter { it is Video || it is AnimatedGif }
-            if (videos.isEmpty()) null else post.copy(media = videos)
-        }) }
+
+    override suspend fun following(request: TimelineRequest): Page<Author> {
+        val handle = accountHandle?.takeIf(HANDLE::matches)
+        val route = webRoute("followingQuery", handle.orEmpty(), "following")
+        val legacy = relayVariables(request).put("userId", ownId()).put("includePromotedContent", false)
+            .put("withSuperFollowsUserFields", true)
+        return WebTimelineParser.authors(query("Following", legacy, route, relayVariables(request).put("screenName", handle)))
     }
-    /** GET verified locally with advancing cursors and a playable repost on page two. */
-    suspend fun authorTimeline(authorId: String, request: TimelineRequest): Page<Post> {
-        require(authorId.matches(Regex("[0-9]{1,30}")))
-        return withContext(Dispatchers.Default) { WebTimelineParser.page(query("UserTweets", variables(request)
-            .put("userId", authorId).put("withQuickPromoteEligibilityTweetFields", true)
-            .put("withVoice", true).put("withV2Timeline", true))) }
+
+    override suspend fun authorVideos(author: Author, request: TimelineRequest): Page<Post> = authorTimeline(author, request).videos()
+
+    suspend fun authorTimeline(author: Author, request: TimelineRequest): Page<Post> {
+        require(author.id.matches(Regex("[0-9]{1,30}")) && HANDLE.matches(author.username))
+        val relay = relayVariables(request).put("screenName", author.username)
+        val legacy = relayVariables(request).put("userId", author.id).put("includePromotedContent", false)
+            .put("withQuickPromoteEligibilityTweetFields", true).put("withVoice", true).put("withV2Timeline", true)
+        return WebTimelineParser.page(query("UserTweets", legacy, webRoute("UserOriginalsTimeline", author.username), relay))
     }
     override suspend fun translate(post: Post, language: String): PostTranslation = translationLock.withLock {
         require(post.id.matches(Regex("[0-9]{1,30}")) && language.matches(Regex("[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?")))
@@ -308,6 +324,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         protocols.clear(); discoveryHtml = null; discoveredBearer = null; synchronized(translations) { translations.clear() }
     }
     companion object {
+        private val HANDLE = Regex("[A-Za-z0-9_]{1,30}")
         private val WEB_BEARER = Regex("AAAAA[A-Za-z0-9%_-]{60,200}")
         private const val WEB_UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
         private val FALSE_FEATURES = setOf("responsive_web_graphql_exclude_directive_enabled", "responsive_web_enhance_cards_enabled",

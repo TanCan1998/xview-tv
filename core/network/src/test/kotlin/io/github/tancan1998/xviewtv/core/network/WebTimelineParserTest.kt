@@ -24,7 +24,7 @@ class WebTimelineParserTest {
         post.put("details", JSONObject().put("full_text", "Relay video").put("created_at_ms", 1700000000000L))
         legacy.remove("extended_entities")
         legacy.remove("full_text")
-        val root = JSONObject("""{"instructions":[{"entries":[{"entry_id":"tweet-123","content":{"item":{"content":{"tweet_results":{"result":$post}}}}},{"entry_id":"cursor-bottom","content":{"cursor_type":"Bottom","value":"opaque-next"}}]}]}""")
+        val root = JSONObject("""{"instructions":[{"entries":[{"entry_id":"tweet-123","content":{"content":{"tweet_results":{"result":$post}}}},{"entry_id":"cursor-bottom","content":{"cursor_type":"Bottom","value":"opaque-next"}}]}]}""")
         val page = WebTimelineParser.page(root)
         assertEquals("opaque-next", page.nextCursor)
         assertEquals("Relay video", page.items.single().text)

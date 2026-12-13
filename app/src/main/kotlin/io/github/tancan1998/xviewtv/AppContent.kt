@@ -9,14 +9,15 @@ import androidx.tv.material3.Text
 import io.github.tancan1998.xviewtv.core.network.*
 import io.github.tancan1998.xviewtv.feature.home.LibraryScreen
 import kotlinx.coroutines.*
-import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalConfiguration
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 
 @Composable
-internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
+fun AppContent() {
     val ui = rememberStrings()
-    AppShell(registerMenuHandler) { account, proxy ->
+    val tv = isTelevision()
+    AppShell { account, proxy ->
         val mediaOverlay = LocalMediaOverlay.current
         val context = LocalContext.current.applicationContext
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -26,7 +27,9 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             lifecycle.addObserver(observer)
             onDispose { lifecycle.removeObserver(observer) }
         }
-        key(account.id) { if (started) {
+        if (account == null) DetailPage(ui(UiR.string.welcome), ui(UiR.string.welcome_subtitle)) {
+            Text(ui(if (tv) UiR.string.welcome_tv else UiR.string.welcome_phone))
+        } else key(account.id) { if (started) {
             var client by remember(account, proxy) { mutableStateOf<XWebClient?>(null) }
             val owned = remember(account, proxy) { java.util.concurrent.atomic.AtomicReference<XWebClient?>(null) }
             val images = remember(account, proxy) { MediaImages(proxy) }
@@ -37,13 +40,13 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
                 try {
                     val saved = withContext(Dispatchers.IO) { SessionVault(context).load() }
                     check(saved?.account?.id == account.id)
-                    val created = XWebClient(proxy, saved!!.session, account.id)
+                    val created = XWebClient(proxy, saved!!.session, account.id, account.username)
                     owned.set(created); client = created
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { error = true }
             }
             DisposableEffect(account, proxy) { onDispose { owned.getAndSet(null)?.close(); images.close() } }
-            val locale = LocalLocale.current.platformLocale
+            val locale = LocalConfiguration.current.locale
             val lang = if (locale.language == "zh") {
                 if (locale.country in setOf("TW","HK","MO") || locale.script == "Hant") "zh-Hant" else "zh"
             } else locale.language.ifBlank { "en" }

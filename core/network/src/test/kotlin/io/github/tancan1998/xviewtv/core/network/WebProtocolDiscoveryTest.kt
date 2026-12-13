@@ -18,8 +18,15 @@ class WebProtocolDiscoveryTest {
         val js = "params:{id:`query-id`,metadata:{},name:`HomeLatestTimelineQuery`,operationKind:`query`,text:null,providedVariables:{__relay_internal__pv__test:t}}"
         val query = WebProtocolDiscovery.relayOperation(js, "HomeLatestTimelineQuery")!!
         assertEquals("query-id", query.id)
-        assertEquals(listOf("__relay_internal__pv__test"), query.providers)
+        assertEquals(mapOf("__relay_internal__pv__test" to false), query.providers)
         assertNull(WebProtocolDiscovery.relayOperation(js.replace("`query`", "`mutation`"), "HomeLatestTimelineQuery"))
+    }
+    @Test fun discoversCurrentQueryAndFlagsFromPreloadedPage() {
+        val html = """{key:"request-id{\"__relay_internal__pv__enabled\":true,\"__relay_internal__pv__disabled\":false,\"count\":20}",name:"likesQuery"}"""
+        val query = WebProtocolDiscovery.preloadedOperation(html, "likesQuery")!!
+        assertEquals("request-id", query.id)
+        assertEquals(mapOf("__relay_internal__pv__enabled" to true, "__relay_internal__pv__disabled" to false), query.providers)
+        assertNull(WebProtocolDiscovery.preloadedOperation(html, "followingQuery"))
     }
     @Test fun rejectsExecutableOrMissingMappings() {
         assertTrue(WebProtocolDiscovery.timelineChunks("99:\"bundle.HomeTimeline/../../x\"").isEmpty())
