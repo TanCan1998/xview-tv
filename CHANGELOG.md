@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 — 2026-12-13
+
+- Restore Cookie sign-in for the updated X web account bootstrap on phones and Android TV.
+- Restore the Following home feed using the current web query and support the updated post, video and pagination fields.
+- Rediscover expired read-only web queries and retry once when the endpoint returns HTTP 404, 405 or 410.
+
 ## 1.0.2 — 2026-12-07
 
 - Fix the TV first-run deadlock reported in #9: the signed-out welcome screen now shows a Settings button that takes initial D-pad focus, so Settings and QR sign-in are reachable without a saved account.
