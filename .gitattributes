@@ -2,3 +2,7 @@
 *.bat text eol=crlf
 *.jar binary
 *.png binary
+
+*.kt diff=kotlin
+*.py diff=python
+/web/pairing/vendor/** linguist-vendored=true
