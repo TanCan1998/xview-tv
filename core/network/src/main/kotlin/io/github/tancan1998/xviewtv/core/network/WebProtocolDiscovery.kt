@@ -2,6 +2,35 @@ package io.github.tancan1998.xviewtv.core.network
 
 /** Parse data only, never evaluate executable web code. Resolve current hashed timeline bundles. */
 object WebProtocolDiscovery {
+    private const val MODULE_ROOT = "https://abs.twimg.com/x-web/x-web/"
+    private val moduleName = Regex("[A-Za-z0-9_-]{1,100}")
+    private val quoted = Regex("[\"'`]([A-Za-z0-9_-]+)[\"'`]")
+
+    internal fun moduleEntry(html: String): String? =
+        Regex("${Regex.escape(MODULE_ROOT)}entry-client-[A-Za-z0-9_-]+\\.js").find(html)?.value
+
+    internal fun preloadedModules(html: String): List<String> {
+        val list = Regex("(\\[[^\\[\\]\\r\\n]{1,4000}\\])\\.forEach\\(function\\(name\\)\\s*\\{\\s*var href=[\"']${Regex.escape(MODULE_ROOT)}assets/")
+            .find(html)?.groupValues?.get(1) ?: return emptyList()
+        return quoted.findAll(list).map { "${MODULE_ROOT}assets/${it.groupValues[1]}.js" }.distinct().take(64).toList()
+    }
+
+    internal fun moduleImports(js: String): List<String> =
+        Regex("(?:from|import)\\s*[\"'`]\\./assets/([A-Za-z0-9_-]+)\\.js[\"'`]").findAll(js)
+            .map { it.groupValues[1] }.filter(moduleName::matches).distinct()
+            .map { "${MODULE_ROOT}assets/$it.js" }.take(12).toList()
+
+    internal data class RelayOperation(val id: String, val name: String, val providers: List<String>)
+
+    internal fun relayOperation(js: String, name: String): RelayOperation? {
+        require(moduleName.matches(name))
+        val params = Regex("params:\\{id:[\"'`]([A-Za-z0-9_-]+)[\"'`],metadata:\\{[^}]*\\},name:[\"'`]$name[\"'`],operationKind:[\"'`]query[\"'`],text:null(?:,providedVariables:\\{([^}]*)\\})?\\}")
+            .find(js) ?: return null
+        val providers = Regex("(__relay_internal__pv__[a-zA-Z0-9_]+):").findAll(params.groupValues[2])
+            .map { it.groupValues[1] }.toList()
+        return RelayOperation(params.groupValues[1], name, providers)
+    }
+
     fun timelineChunks(html: String): List<String> = operationChunks(html, "HomeLatestTimeline")
 
     fun operationChunks(html: String, operation: String): List<String> {

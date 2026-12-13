@@ -15,9 +15,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Account/config scoped; no Activity, global job, cookie jar, response or raw JSON retained. */
-class XWebClient(config: ProxyConfig, private val session: WebSession, private val accountId: String? = null,
-    private val onEvidence: ((String) -> Unit)? = null) : TimelineRepository, VideoLibrary, PostTranslator, Closeable {
-    private val http = NetworkPolicy.client(config)
+class XWebClient internal constructor(private val http: OkHttpClient, private val session: WebSession,
+    private val accountId: String?, private val onEvidence: ((String) -> Unit)?) : TimelineRepository, VideoLibrary, PostTranslator, Closeable {
+    constructor(config: ProxyConfig, session: WebSession, accountId: String? = null,
+        onEvidence: ((String) -> Unit)? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence)
     private val protocolLock = Mutex()
     private val protocols = java.util.concurrent.ConcurrentHashMap<String, Protocol>()
     @Volatile private var closed = false
@@ -26,7 +27,8 @@ class XWebClient(config: ProxyConfig, private val session: WebSession, private v
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PostTranslation>?) = size > 160
     }
     private var translationBlockedUntil = 0L
-    private data class Protocol(val query: String, val bearer: String, val features: JSONObject, val toggles: JSONObject)
+    private data class Protocol(val query: String, val bearer: String, val features: JSONObject, val toggles: JSONObject,
+        val relay: WebProtocolDiscovery.RelayOperation? = null)
     private fun base(url: String, authenticated: Boolean = true): Request.Builder {
         val builder = Request.Builder().url(url).header("User-Agent", WEB_UA)
         if (authenticated) {
@@ -70,19 +72,45 @@ class XWebClient(config: ProxyConfig, private val session: WebSession, private v
     }
     private var discoveryHtml: String? = null
     private var discoveredBearer: String? = null
-    private suspend fun discover(operation: String = "HomeLatestTimeline"): Protocol = protocolLock.withLock {
-        protocols[operation]?.let { cached -> discoveredBearer?.let { return@withLock cached.copy(bearer = it) } }
-        val html = discoveryHtml ?: text(base("https://x.com/home").build()).also { discoveryHtml = it }
+    private suspend fun discover(operation: String, rejected: Protocol? = null): Protocol = protocolLock.withLock {
+        val cached = protocols[operation]
+        val bearerFromCache = discoveredBearer
+        if (cached != null && bearerFromCache != null) {
+            val current = cached.copy(bearer = bearerFromCache)
+            if (rejected == null || current != rejected) return@withLock current
+        }
+        if (rejected != null) {
+            protocols.clear()
+            discoveryHtml = null
+            discoveredBearer = null
+        }
+        val html = discoveryHtml ?: text(base("https://x.com/home").apply {
+            if (rejected != null) cacheControl(CacheControl.FORCE_NETWORK)
+        }.build()).also { discoveryHtml = it }
         onEvidence?.invoke("DISCOVERY home loaded operation=$operation")
+        val entry = WebProtocolDiscovery.moduleEntry(html)
+        if (entry != null) {
+            val found = discoverRelay(operation, html, entry)
+            if (found == null) {
+                discoveryHtml = null
+                throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
+            }
+            return@withLock found.also { protocols[operation] = it }
+        }
         val urls = (Regex("https://abs\\.twimg\\.com/responsive-web/client-web(?:-legacy)?/[^\"'<>\\s]+\\.js")
             .findAll(html).map { it.value }.distinct().filter { it.contains("/main.") }.take(2).toList() +
             WebProtocolDiscovery.operationChunks(html, operation)).distinct()
         var bearer = discoveredBearer
         for (url in urls) {
             if (protocols.containsKey(operation) && bearer != null) break
-            val js = text(base(url, false).build(), 8L * 1024 * 1024)
+            val js = try {
+                text(base(url, false).build(), 8L * 1024 * 1024)
+            } catch (failure: WebHttpFailure) {
+                if (failure.status != 404 && failure.status != 410) throw failure
+                continue
+            }
             onEvidence?.invoke("DISCOVERY bundle loaded operation=$operation")
-            if (bearer == null) bearer = Regex("AAAAA[A-Za-z0-9%_-]{60,200}").find(js)?.value
+            if (bearer == null) bearer = WEB_BEARER.find(js)?.value
             for (match in Regex("queryId:\\s*\"([A-Za-z0-9_-]+)\",\\s*operationName:\\s*\"([A-Za-z]+)\"").findAll(js)) {
                 val name = match.groupValues[2]
                 if (name !in setOf("HomeLatestTimeline", "SearchTimeline", "Likes", "Following", "UserMedia", "UserTweets")) continue
@@ -96,41 +124,99 @@ class XWebClient(config: ProxyConfig, private val session: WebSession, private v
         }
         discoveredBearer = bearer
         val found = protocols[operation]
-        if (bearer == null || found == null) throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
+        if (bearer == null || found == null) {
+            discoveryHtml = null
+            throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
+        }
         found.copy(bearer = bearer).also { protocols[operation] = it }
     }
+    private suspend fun discoverRelay(operation: String, html: String, entry: String): Protocol? = coroutineScope {
+        val name = when (operation) {
+            "HomeLatestTimeline" -> "HomeLatestTimelineQuery"
+            else -> return@coroutineScope null
+        }
+        suspend fun load(url: String): String = try {
+            text(base(url, false).build(), 8L * 1024 * 1024)
+        } catch (failure: WebHttpFailure) {
+            if (failure.status != 404 && failure.status != 410) throw failure
+            ""
+        }
+        val entrySource = load(entry)
+        var bearer = discoveredBearer ?: WEB_BEARER.find(entrySource)?.value
+        if (bearer == null) {
+            for (url in WebProtocolDiscovery.moduleImports(entrySource)) {
+                bearer = WEB_BEARER.find(load(url))?.value
+                if (bearer != null) break
+            }
+        }
+        val token = bearer ?: return@coroutineScope null
+        discoveredBearer = token
+        var definition = WebProtocolDiscovery.relayOperation(entrySource, name)
+        for (batch in WebProtocolDiscovery.preloadedModules(html).chunked(6)) {
+            if (definition != null) break
+            definition = batch.map { url -> async { WebProtocolDiscovery.relayOperation(load(url), name) } }
+                .awaitAll().firstOrNull { it != null }
+        }
+        definition?.let { Protocol(it.id, token, JSONObject(), JSONObject(), it) }
+    }
+    private suspend fun readOperation(operation: String, request: (Protocol) -> Request): String {
+        val protocol = discover(operation)
+        try {
+            return text(request(protocol))
+        } catch (failure: WebHttpFailure) {
+            if (failure.status !in setOf(404, 405, 410)) throw failure
+            val refreshed = discover(operation, rejected = protocol)
+            try {
+                return text(request(refreshed))
+            } catch (retryFailure: WebHttpFailure) {
+                if (retryFailure.status !in setOf(404, 405, 410)) throw retryFailure
+                throw WebSessionFailure("X 网页协议已变化，所需接口暂不可用。")
+            }
+        }
+    }
     override suspend fun getTimeline(request: TimelineRequest): Page<Post> {
-        val p = discover()
         val variables = JSONObject().put("count", request.limit).put("includePromotedContent", false)
             .put("latestControlAvailable", true).put("requestContext", if (request.cursor == null) "launch" else "scroll")
         request.cursor?.let { variables.put("cursor", it) }
-        val body = JSONObject().put("variables", variables).put("features", p.features).put("fieldToggles", p.toggles).put("queryId", p.query)
-        val response = text(base("https://x.com/i/api/graphql/${p.query}/HomeLatestTimeline")
-            .header("Authorization", "Bearer ${p.bearer}").header("x-twitter-client-language", "en")
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build())
+        val response = readOperation("HomeLatestTimeline") { protocol ->
+            operationRequest("HomeLatestTimeline", variables, protocol)
+        }
         return withContext(Dispatchers.Default) {
             val json = JSONObject(response)
             if (json.optJSONArray("errors")?.length()?.let { it > 0 } == true) throw WebSessionFailure("X 未返回可用时间线，请检查账号状态。")
             WebTimelineParser.page(json)
         }
     }
-    private suspend fun query(operation: String, variables: JSONObject): JSONObject {
-        val p = discover(operation)
+    private fun operationRequest(operation: String, variables: JSONObject, protocol: Protocol): Request {
+        val relay = protocol.relay
         val url = HttpUrl.Builder().scheme("https").host("x.com")
-            .addPathSegments("i/api/graphql/${p.query}/$operation")
-            .addQueryParameter("variables", variables.toString())
-            .addQueryParameter("features", p.features.toString())
-            .addQueryParameter("fieldToggles", p.toggles.toString()).build()
-        // Local protocol probe: SearchTimeline POST=200 / GET=404; the other three queries GET=200.
-        val request = if (operation == "SearchTimeline") {
-            val body = JSONObject().put("variables", variables).put("features", p.features)
-                .put("fieldToggles", p.toggles).put("queryId", p.query)
-            base("https://x.com/i/api/graphql/${p.query}/$operation")
-                .header("Authorization", "Bearer ${p.bearer}").header("x-twitter-client-language", "en")
-                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        } else base(url.toString()).header("Authorization", "Bearer ${p.bearer}")
-            .header("x-twitter-client-language", "en").build()
-        val raw = text(request)
+            .addPathSegments("i/api/graphql/${protocol.query}/${relay?.name ?: operation}")
+        val usePost = relay == null && (operation == "HomeLatestTimeline" || operation == "SearchTimeline")
+        if (relay != null) {
+            val supplied = JSONObject(variables.toString())
+            supplied.remove("includePromotedContent")
+            supplied.remove("latestControlAvailable")
+            supplied.put("enableRanking", false)
+            relay.providers.forEach { name ->
+                supplied.put(name, name == "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider")
+            }
+            url.addQueryParameter("variables", supplied.toString())
+        } else if (!usePost) {
+            url.addQueryParameter("variables", variables.toString())
+                .addQueryParameter("features", protocol.features.toString())
+                .addQueryParameter("fieldToggles", protocol.toggles.toString())
+        }
+        val request = base(url.build().toString()).header("Authorization", "Bearer ${protocol.bearer}")
+            .header("x-twitter-client-language", "en")
+        if (usePost) {
+            val body = JSONObject().put("variables", variables).put("features", protocol.features)
+                .put("fieldToggles", protocol.toggles).put("queryId", protocol.query)
+            request.post(body.toString().toRequestBody("application/json".toMediaType()))
+        }
+        return request.build()
+    }
+    private suspend fun query(operation: String, variables: JSONObject): JSONObject {
+        val raw = readOperation(operation) { protocol -> operationRequest(operation, variables, protocol) }
         return withContext(Dispatchers.Default) {
             val json = JSONObject(raw)
             val errors = json.optJSONArray("errors")
@@ -188,7 +274,7 @@ class XWebClient(config: ProxyConfig, private val session: WebSession, private v
         val key = "${post.id}|$language"
         synchronized(translations) { translations[key] }?.let { return@withLock it }
         if (System.currentTimeMillis() < translationBlockedUntil) throw WebSessionFailure("X 翻译暂不可用，保留原文，稍后可重试。")
-        val p = discover()
+        val p = discover("HomeLatestTimeline")
         fun authenticated(url: String) = base(url).header("Authorization", "Bearer ${p.bearer}")
             .header("x-twitter-client-language", language)
         try {
@@ -222,6 +308,7 @@ class XWebClient(config: ProxyConfig, private val session: WebSession, private v
         protocols.clear(); discoveryHtml = null; discoveredBearer = null; synchronized(translations) { translations.clear() }
     }
     companion object {
+        private val WEB_BEARER = Regex("AAAAA[A-Za-z0-9%_-]{60,200}")
         private const val WEB_UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
         private val FALSE_FEATURES = setOf("responsive_web_graphql_exclude_directive_enabled", "responsive_web_enhance_cards_enabled",
             "responsive_web_grok_analyze_button_fetch_trends_enabled", "responsive_web_grok_analyze_post_followups_enabled",

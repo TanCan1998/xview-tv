@@ -17,6 +17,20 @@ class WebTimelineParserTest {
         val page = WebTimelineParser.page(root)
         assertEquals(1,page.items.size); assertEquals("opaque-next",page.nextCursor); assertTrue(page.hasMore)
     }
+    @Test fun parsesRelayVideoPostAndBottomCursor() {
+        val post = JSONObject(tweet)
+        val legacy = post.getJSONObject("legacy")
+        post.put("media_entities2", legacy.getJSONObject("extended_entities").getJSONArray("media"))
+        post.put("details", JSONObject().put("full_text", "Relay video").put("created_at_ms", 1700000000000L))
+        legacy.remove("extended_entities")
+        legacy.remove("full_text")
+        val root = JSONObject("""{"instructions":[{"entries":[{"entry_id":"tweet-123","content":{"item":{"content":{"tweet_results":{"result":$post}}}}},{"entry_id":"cursor-bottom","content":{"cursor_type":"Bottom","value":"opaque-next"}}]}]}""")
+        val page = WebTimelineParser.page(root)
+        assertEquals("opaque-next", page.nextCursor)
+        assertEquals("Relay video", page.items.single().text)
+        assertEquals(1700000000000L, page.items.single().createdAt.toEpochMilli())
+        assertTrue(page.items.single().media.any { it is io.github.tancan1998.xviewtv.core.model.Video })
+    }
     @Test fun repostKeepsOriginalVideoAuthorAndTranslationId() {
         val wrapper = JSONObject("""{"rest_id":"999","legacy":{"retweeted_status_result":{"result":$tweet}}}""")
         val parsed = WebTimelineParser.tweet(wrapper)!!

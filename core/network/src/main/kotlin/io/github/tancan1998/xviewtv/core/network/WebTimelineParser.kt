@@ -16,13 +16,13 @@ object WebTimelineParser {
         val posts = LinkedHashMap<String, Post>()
         var cursor: String? = null
         fun entry(entry: JSONObject) {
-            if (entry.optString("entryId").startsWith("promoted")) return
+            if (entry.optString("entryId", entry.optString("entry_id")).startsWith("promoted")) return
             val content = entry.optJSONObject("content") ?: entry
-            if (content.optString("cursorType").equals("Bottom", true)) {
+            if (content.optString("cursorType", content.optString("cursor_type")).equals("Bottom", true)) {
                 cursor = content.optString("value").takeIf { it.isNotBlank() }; return
             }
-            val item = content.optJSONObject("itemContent") ?: content
-            if (item.has("promotedMetadata")) return
+            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content") ?: content
+            if (item.has("promotedMetadata") || item.has("promoted_metadata")) return
             val result = item.optJSONObject("tweet_results")?.optJSONObject("result")
             result?.let { tweet(it) }?.let { posts[it.id] = it }
             content.optJSONArray("items")?.objects()?.forEach { nested ->
@@ -52,13 +52,13 @@ object WebTimelineParser {
         val instructions = locateInstructions(root) ?: throw WebSessionFailure("X 关注列表结构已变化。")
         val users = LinkedHashMap<String, Author>(); var cursor: String? = null
         fun entry(entry: JSONObject) {
-            if (entry.optString("entryId").startsWith("promoted")) return
+            if (entry.optString("entryId", entry.optString("entry_id")).startsWith("promoted")) return
             val content = entry.optJSONObject("content") ?: entry
-            if (content.optString("cursorType").equals("Bottom", true)) {
+            if (content.optString("cursorType", content.optString("cursor_type")).equals("Bottom", true)) {
                 cursor = content.optString("value").takeIf { it.isNotBlank() }; return
             }
-            val item = content.optJSONObject("itemContent") ?: content
-            if (item.has("promotedMetadata")) return
+            val item = content.optJSONObject("itemContent") ?: content.optJSONObject("item")?.optJSONObject("content") ?: content
+            if (item.has("promotedMetadata") || item.has("promoted_metadata")) return
             item.optJSONObject("user_results")?.optJSONObject("result")?.let(::author)?.let { users[it.id] = it }
             content.optJSONArray("items")?.objects()?.forEach { entry(it.optJSONObject("item") ?: it) }
         }
@@ -78,23 +78,29 @@ object WebTimelineParser {
     }
     fun tweet(input: JSONObject): Post? {
         val result = input.optJSONObject("tweet") ?: input
-        val legacy = result.optJSONObject("legacy") ?: return null
-        val repost = legacy.optJSONObject("retweeted_status_result")?.optJSONObject("result")
+        val legacy = result.optJSONObject("legacy")
+        val details = result.optJSONObject("details")
+        if (legacy == null && details == null) return null
+        val repost = (result.optJSONObject("retweeted_status_result") ?: legacy?.optJSONObject("retweeted_status_result"))
+            ?.optJSONObject("result")
         if (repost != null) return tweet(repost)?.let { original -> original.copy(repostedPostId = original.id) }
-        val id = result.optString("rest_id", legacy.optString("id_str"))
+        val id = result.optString("rest_id", legacy?.optString("id_str").orEmpty())
         if (!id.matches(Regex("[0-9]{1,30}"))) return null
         val user = result.optJSONObject("core")?.optJSONObject("user_results")?.optJSONObject("result") ?: return null
         val author = author(user) ?: return null
         val handle = author.username
         val note = result.optJSONObject("note_tweet")?.optJSONObject("note_tweet_results")?.optJSONObject("result")
-        val text = decode(note?.optString("text")?.takeIf { it.isNotBlank() } ?: legacy.optString("full_text"))
-        val media = (legacy.optJSONObject("extended_entities") ?: legacy.optJSONObject("entities"))
-            ?.optJSONArray("media")?.objects()?.mapNotNull(::attachment)?.take(8) ?: emptyList()
-        val created = runCatching { ZonedDateTime.parse(legacy.optString("created_at"),
-            DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss Z yyyy", Locale.ENGLISH)).toInstant() }.getOrDefault(Instant.EPOCH)
+        val text = decode(note?.optString("text")?.takeIf { it.isNotBlank() }
+            ?: details?.optString("full_text")?.takeIf { it.isNotBlank() } ?: legacy?.optString("full_text").orEmpty())
+        val media = (result.optJSONArray("media_entities2")
+            ?: (legacy?.optJSONObject("extended_entities") ?: legacy?.optJSONObject("entities"))?.optJSONArray("media"))
+            ?.objects()?.mapNotNull(::attachment)?.take(8).orEmpty()
+        val created = details?.optLong("created_at_ms")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+            ?: runCatching { ZonedDateTime.parse(legacy?.optString("created_at").orEmpty(),
+                DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss Z yyyy", Locale.ENGLISH)).toInstant() }.getOrDefault(Instant.EPOCH)
         return Post(id, provider, author, text.take(30000), created, media,
-            "https://x.com/$handle/status/$id", legacy.optBoolean("possibly_sensitive"),
-            language = legacy.optString("lang").takeIf { it.isNotBlank() })
+            "https://x.com/$handle/status/$id", legacy?.optBoolean("possibly_sensitive") == true,
+            language = legacy?.optString("lang")?.takeIf { it.isNotBlank() })
     }
     private fun attachment(m: JSONObject): MediaAttachment? {
         val id = m.optString("id_str"); val image = safeUrl(m.optString("media_url_https")) ?: return null

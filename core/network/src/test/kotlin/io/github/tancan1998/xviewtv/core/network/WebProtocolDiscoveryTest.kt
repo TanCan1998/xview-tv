@@ -10,6 +10,17 @@ class WebProtocolDiscoveryTest {
         assertEquals(2,urls.size)
         assertTrue(urls.first().contains("shared~")); assertTrue(urls.all { it.startsWith("https://abs.twimg.com/") && it.endsWith("a.js") })
     }
+    @Test fun discoversRelayModulesAndOnlyAcceptsQueryDescriptors() {
+        val root = "https://abs.twimg.com/x-web/x-web/"
+        val html = """var entryHref="${root}entry-client-test.js"; ["route-a","../unsafe","route-b"].forEach(function(name){var href="${root}assets/"+name+".js"})"""
+        assertEquals("${root}entry-client-test.js", WebProtocolDiscovery.moduleEntry(html))
+        assertEquals(listOf("${root}assets/route-a.js", "${root}assets/route-b.js"), WebProtocolDiscovery.preloadedModules(html))
+        val js = "params:{id:`query-id`,metadata:{},name:`HomeLatestTimelineQuery`,operationKind:`query`,text:null,providedVariables:{__relay_internal__pv__test:t}}"
+        val query = WebProtocolDiscovery.relayOperation(js, "HomeLatestTimelineQuery")!!
+        assertEquals("query-id", query.id)
+        assertEquals(listOf("__relay_internal__pv__test"), query.providers)
+        assertNull(WebProtocolDiscovery.relayOperation(js.replace("`query`", "`mutation`"), "HomeLatestTimelineQuery"))
+    }
     @Test fun rejectsExecutableOrMissingMappings() {
         assertTrue(WebProtocolDiscovery.timelineChunks("99:\"bundle.HomeTimeline/../../x\"").isEmpty())
         assertTrue(WebProtocolDiscovery.timelineChunks("99:\"bundle.HomeTimeline\"").isEmpty())
