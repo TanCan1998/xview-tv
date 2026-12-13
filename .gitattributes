@@ -6,3 +6,7 @@
 *.kt diff=kotlin
 *.py diff=python
 /web/pairing/vendor/** linguist-vendored=true
+
+# Maintenance scripts and pairing tests. The pairing UI remains source.
+/tools/scripts/** linguist-detectable=false
+/web/pairing/tests/** linguist-detectable=false
