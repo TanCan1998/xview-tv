@@ -5,7 +5,7 @@
 <p align="center"><img src="docs/assets/branding/preview.png" width="960" alt="XView preview on Android TV and phone; personal content redacted"></p>
 
 [![Android CI](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml/badge.svg)](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.0.2-72D7EA)](https://github.com/TanCan1998/xview-tv/releases/tag/v1.0.2)
+[![Latest release](https://img.shields.io/github/v/release/TanCan1998/xview-tv?style=flat-square&logo=github&color=72D7EA)](https://github.com/TanCan1998/xview-tv/releases/latest)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-72D7EA)](docs/compatibility/android-tv.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
