@@ -6,8 +6,11 @@
 
 [![Android CI](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml/badge.svg)](https://github.com/TanCan1998/xview-tv/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/TanCan1998/xview-tv?style=flat-square&logo=github&color=72D7EA)](https://github.com/TanCan1998/xview-tv/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/TanCan1998/xview-tv/total?style=flat-square&logo=github&label=downloads&cacheSeconds=600&color=72D7EA)](https://github.com/TanCan1998/xview-tv/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-72D7EA)](docs/compatibility/android-tv.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/TanCan1998/xview-tv?style=flat-square&logo=github&label=stars&cacheSeconds=600&color=72D7EA)](https://github.com/TanCan1998/xview-tv/stargazers)
+[![Forks](https://img.shields.io/github/forks/TanCan1998/xview-tv?style=flat-square&logo=github&label=forks&cacheSeconds=600&color=72D7EA)](https://github.com/TanCan1998/xview-tv/forks)
 
 A media-first X client for Android phones, tablets, Android TV and Google TV built with Kotlin and Compose for TV.
 
