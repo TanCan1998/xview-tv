@@ -72,6 +72,7 @@ check(distribution_url is not None and declared_sum is not None,
 DISTRIBUTION_SUMS = {
     "gradle-9.9.1-bin.zip": "d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228",
     "gradle-9.9.3-bin.zip": "4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b",
+    "gradle-9.9.4-bin.zip": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
 }
 distribution_name = distribution_url.group(1).rstrip("/").rsplit("/", 1)[-1] if distribution_url else ""
 check(distribution_name in DISTRIBUTION_SUMS, f"Unpinned Gradle distribution {distribution_name}")
