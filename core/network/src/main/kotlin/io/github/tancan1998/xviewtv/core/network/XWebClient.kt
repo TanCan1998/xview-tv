@@ -252,12 +252,13 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         if (media.isEmpty()) null else post.copy(media = media)
     })
 
-    override suspend fun searchVideos(query: String, request: TimelineRequest): Page<Post> {
+    override suspend fun searchVideos(query: String, request: TimelineRequest, sort: SearchSort): Page<Post> {
         val keyword = query.trim()
         require(keyword.isNotEmpty() && keyword.length <= 500 && keyword.none { it.isISOControl() })
         val rawQuery = "($keyword) filter:videos"
         val route = webRoute("SearchByRawQuery", "search", parameters = mapOf("q" to rawQuery, "f" to "live"))
-        val shared = relayVariables(request).put("rawQuery", rawQuery).put("querySource", "typed_query").put("product", "Latest")
+        val product = if (sort == SearchSort.TOP) "Top" else "Latest"
+        val shared = relayVariables(request).put("rawQuery", rawQuery).put("querySource", "typed_query").put("product", product)
         val legacy = JSONObject(shared.toString()).put("includePromotedContent", false)
         return WebTimelineParser.page(query("SearchTimeline", legacy, route, shared.put("withMediaGridTweet", false))).videos()
     }

@@ -3,26 +3,44 @@ package io.github.tancan1998.xviewtv.feature.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
-import androidx.compose.ui.platform.LocalConfiguration
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import io.github.tancan1998.xviewtv.core.domain.*
 import io.github.tancan1998.xviewtv.core.model.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Survives rotation/process restore without adding a saveable model dependency to core:domain. */
+private val CriteriaSaver = listSaver<VideoFilterCriteria, String>(
+    save = {
+        listOf(it.duration.name, it.orientation.name, it.includeGifs.toString(), it.excludeReposts.toString(), it.sort.name)
+    },
+    restore = { values ->
+        runCatching {
+            VideoFilterCriteria(
+                duration = DurationFilter.valueOf(values[0]),
+                orientation = OrientationFilter.valueOf(values[1]),
+                includeGifs = values[2].toBooleanStrict(),
+                excludeReposts = values[3].toBooleanStrict(),
+                sort = VideoSortOrder.valueOf(values[4]),
+            )
+        }.getOrDefault(VideoFilterCriteria())
+    },
+)
+
 @Composable
 fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, language: String, onMediaVisibility: (Boolean) -> Unit = {},
     title: String? = null, header: @Composable () -> Unit = {}, secondaryHeader: @Composable () -> Unit = {},
@@ -41,6 +59,8 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     var loading by remember(repository) { mutableStateOf(true) }
     var message by remember(repository) { mutableStateOf("") }
     val filter = MediaFilter.VIDEOS
+    val filterVideos = remember { FilterAndSortVideos() }
+    var criteria by rememberSaveable(repository, stateSaver = CriteriaSaver) { mutableStateOf(VideoFilterCriteria()) }
     var selected by remember { mutableStateOf<Post?>(null) }
     var visibleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var restoreId by remember { mutableStateOf<String?>(null) }
@@ -62,7 +82,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                 posts = window.posts
                 hasMore = window.hasMore
                 pages++
-            } while (window.hasMore && posts.size < 8 && pages < 4)
+            } while (window.hasMore && filterVideos(window.posts, criteria).size < 8 && pages < 4)
             if (anchor != null && posts.none { it.id == anchor }) grid.scrollToItem(0)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ContentFailure) { message = ui.failure(failure.userMessage) }
@@ -70,9 +90,16 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
         finally { loading = false }
     }
     LaunchedEffect(repository) { if (tv) (initialFocus ?: refreshFocus).requestFocus() }
-    val visible = remember(posts) { FilterMedia()(posts, filter).map { post ->
-        post.copy(media = post.media.filter { it is Video || it is AnimatedGif })
-    } }
+    val visible = remember(posts, criteria) {
+        filterVideos(
+            FilterMedia()(posts, filter).map { post -> post.copy(media = post.media.filter { it is Video || it is AnimatedGif }) },
+            criteria,
+        )
+    }
+    // A narrowing filter can hide most of the loaded window: keep filling until the grid has content.
+    LaunchedEffect(criteria, visible.size, loading, hasMore, selected) {
+        if (!loading && hasMore && selected == null && message.isEmpty() && visible.size < 8) pageRequest++
+    }
     LaunchedEffect(grid, visible) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
             .distinctUntilChanged().collectLatest { visibleIds = it }
@@ -99,6 +126,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                             focusedContainerColor = Accent, focusedContentColor = Canvas)) { Text(ui(UiR.string.refresh)) }
                 } else header()
                 secondaryHeader()
+                FilterBar(criteria) { criteria = it }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(ui(UiR.string.latest), style = MaterialTheme.typography.titleMedium, color = XViewColors.text, modifier = Modifier.weight(1f))
@@ -110,7 +138,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                 onRefresh = { if (!loading) { reset = true; pageRequest++ } }, modifier = Modifier.weight(1f)) {
             LazyVerticalGrid(columns = GridCells.Adaptive(if (compact) 280.dp else 260.dp), state = grid, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(if (compact) 4.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                if (loading && posts.isEmpty()) {
+                if (loading && visible.isEmpty()) {
                     items(if (compact) 3 else 6, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaSkeleton() }
                 }
                 items(visible, key = { it.id }, contentType = { "media-post" }) { post ->
@@ -125,13 +153,20 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                     }
                 }
                 item(key = "pagination", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         when {
                             loading -> LoadingIndicator(label = ui(UiR.string.loading))
                             message.isNotEmpty() -> XButton(onClick = { pageRequest++ }) { Text(ui(UiR.string.retry, message), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                            hasMore -> XButton(onClick = { pageRequest++ }) { Text(ui(if (visible.isEmpty()) UiR.string.empty_more else UiR.string.load_more)) }
-                            else -> Text(ui(if (visible.isEmpty()) UiR.string.no_videos else UiR.string.feed_end), color = Muted)
+                            visible.isEmpty() -> {
+                                Text(ui(UiR.string.filter_empty), color = Muted)
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (hasMore) XButton(onClick = { pageRequest++ }) { Text(ui(UiR.string.load_more)) }
+                                    if (!criteria.isDefault) XButton(onClick = { criteria = VideoFilterCriteria() }) { Text(ui(UiR.string.filter_reset)) }
+                                }
+                            }
+                            hasMore -> XButton(onClick = { pageRequest++ }) { Text(ui(UiR.string.load_more)) }
+                            else -> Text(ui(UiR.string.feed_end), color = Muted)
                         }
                     }
                 }
@@ -145,3 +180,64 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
         }
     }
 }
+
+/** Compact, horizontally scrollable D-pad chip bar: every chip cycles or resets one criteria field. */
+@Composable
+private fun FilterBar(criteria: VideoFilterCriteria, update: (VideoFilterCriteria) -> Unit) {
+    val ui = rememberStrings()
+    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        item(key = "duration") {
+            FilterChip(durationLabel(ui, criteria.duration), criteria.duration != DurationFilter.ALL) { update(criteria.nextDuration()) }
+        }
+        item(key = "orientation") {
+            FilterChip(orientationLabel(ui, criteria.orientation), criteria.orientation != OrientationFilter.ALL) { update(criteria.nextOrientation()) }
+        }
+        item(key = "gifs") {
+            FilterChip(ui(UiR.string.filter_gifs), criteria.includeGifs) { update(criteria.copy(includeGifs = !criteria.includeGifs)) }
+        }
+        item(key = "originals") {
+            FilterChip(ui(UiR.string.filter_original), criteria.excludeReposts) { update(criteria.copy(excludeReposts = !criteria.excludeReposts)) }
+        }
+        item(key = "sort") {
+            FilterChip(sortLabel(ui, criteria.sort), criteria.sort != VideoSortOrder.DEFAULT) { update(criteria.nextSort()) }
+        }
+        item(key = "reset") {
+            FilterChip(ui(UiR.string.filter_reset), selected = false, enabled = !criteria.isDefault) { update(VideoFilterCriteria()) }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    XButton(onClick = onClick, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = if (selected) XViewColors.primary.copy(alpha = .22f) else Panel,
+            contentColor = if (selected) XViewColors.primary else Muted,
+            focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background,
+            disabledContainerColor = Panel, disabledContentColor = XViewColors.outline)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+private fun durationLabel(ui: UiStrings, value: DurationFilter): String = ui(when (value) {
+    DurationFilter.ALL -> UiR.string.filter_duration_all
+    DurationFilter.SHORT -> UiR.string.filter_duration_short
+    DurationFilter.MEDIUM -> UiR.string.filter_duration_medium
+    DurationFilter.LONG -> UiR.string.filter_duration_long
+    DurationFilter.VERY_LONG -> UiR.string.filter_duration_very_long
+})
+
+private fun orientationLabel(ui: UiStrings, value: OrientationFilter): String = ui(when (value) {
+    OrientationFilter.ALL -> UiR.string.filter_orientation_all
+    OrientationFilter.LANDSCAPE -> UiR.string.filter_landscape
+    OrientationFilter.PORTRAIT -> UiR.string.filter_portrait
+})
+
+private fun sortLabel(ui: UiStrings, value: VideoSortOrder): String = ui(when (value) {
+    VideoSortOrder.DEFAULT -> UiR.string.filter_sort_default
+    VideoSortOrder.DURATION_DESC -> UiR.string.filter_sort_duration_desc
+    VideoSortOrder.DURATION_ASC -> UiR.string.filter_sort_duration_asc
+    VideoSortOrder.LIKES_DESC -> UiR.string.filter_sort_likes
+})

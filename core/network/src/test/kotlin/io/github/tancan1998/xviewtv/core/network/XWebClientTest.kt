@@ -1,5 +1,6 @@
 package io.github.tancan1998.xviewtv.core.network
 
+import io.github.tancan1998.xviewtv.core.domain.SearchSort
 import io.github.tancan1998.xviewtv.core.model.TimelineRequest
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -90,6 +91,37 @@ class XWebClientTest {
     @Test fun likeMutationReturnsFalseWhenRemoteDoesNotConfirm() = runBlocking {
         val scenario = EngagementScenario(200, confirm = false)
         scenario.client.use { client -> assertFalse(client.setLiked("12345", true)) }
+    }
+
+    @Test fun searchPassesRequestedSortProductToTheSameOriginPost() = runBlocking {
+        for ((sort, expected) in listOf(SearchSort.LATEST to "Latest", SearchSort.TOP to "Top")) {
+            val products = mutableListOf<String>()
+            val client = XWebClient(OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                val (status, body) = when {
+                    path == "/home" -> 200 to "<script src=\"https://abs.twimg.com/responsive-web/client-web/main.abc.js\"></script>"
+                    request.url.host == "abs.twimg.com" -> {
+                        val id = path.substringAfter("main.").substringBefore('.')
+                        val bearer = "A".repeat(65)
+                        200 to "\"$bearer\";{queryId:\"$id\",operationName:\"SearchTimeline\",metadata:{featureSwitches:[],fieldToggles:[]}}"
+                    }
+                    path.endsWith("/SearchTimeline") -> {
+                        val buffer = Buffer()
+                        requireNotNull(request.body).writeTo(buffer)
+                        val variables = JSONObject(buffer.readUtf8()).getJSONObject("variables")
+                        products += variables.getString("product")
+                        assertEquals("(cats) filter:videos", variables.getString("rawQuery"))
+                        200 to "{\"data\":{\"instructions\":[]}}"
+                    }
+                    else -> error("Unexpected test path: $path")
+                }
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status)
+                    .message("Test response").body(body.toResponseBody()).build()
+            }.build(), WebSession.parse("auth_token=synthetic; ct0=synthetic"), "123", null)
+            client.use { it.searchVideos("cats", TimelineRequest(limit = 20, cursor = "next"), sort) }
+            assertEquals(listOf(expected), products)
+        }
     }
 
     private class EngagementScenario(private vararg val statuses: Int, private val operator: String = "FavoriteTweet",

@@ -1,9 +1,13 @@
 package io.github.tancan1998.xviewtv.feature.home
 
 import androidx.activity.compose.BackHandler
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicTextField
@@ -83,6 +87,15 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
     var page by rememberSaveable { mutableStateOf(LibraryPage.HOME) }
     var draft by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
+    var searchSortName by rememberSaveable { mutableStateOf(SearchSort.LATEST.name) }
+    val searchSort = runCatching { SearchSort.valueOf(searchSortName) }.getOrDefault(SearchSort.LATEST)
+    val appContext = LocalContext.current.applicationContext
+    val searchHistoryPrefs = remember(appContext) {
+        appContext.getSharedPreferences("search_history", Context.MODE_PRIVATE)
+    }
+    var searchHistory by remember {
+        mutableStateOf(SearchHistoryPolicy.decode(searchHistoryPrefs.getString("entries", null)))
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val tv = isTelevision()
@@ -102,25 +115,56 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
     val search: @Composable () -> Unit = {
         var fieldFocused by remember { mutableStateOf(false) }
         val shape = XViewShapes.card
-        val submit = {
-            if (draft.trim().isNotEmpty()) {
+        val submitQuery: (String) -> Unit = { raw ->
+            val keyword = SearchHistoryPolicy.sanitize(raw)
+            if (keyword.isNotEmpty()) {
                 keyboard?.hide(); focusManager.clearFocus()
-                submitted = draft.trim(); searchSubmitSerial++
+                val updated = SearchHistoryPolicy.record(searchHistory, keyword)
+                searchHistory = updated
+                searchHistoryPrefs.edit().putString("entries", SearchHistoryPolicy.encode(updated)).apply()
+                draft = keyword
+                submitted = keyword; searchSubmitSerial++
             }
-            Unit
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BasicTextField(value = draft, onValueChange = { if (it.length <= 500 && it.none(Char::isISOControl)) draft = it },
-                singleLine = true, textStyle = TextStyle(color = XViewColors.text), cursorBrush = SolidColor(Accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }),
-                modifier = Modifier.weight(1f).height(40.dp).focusRequester(searchFieldFocus)
-                    .onFocusChanged { fieldFocused = it.isFocused }.clip(shape).background(Panel)
-                    .border(if (fieldFocused) 2.dp else 1.dp, if (fieldFocused) Accent else Muted, shape)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                decorationBox = { inner -> Box { if (draft.isEmpty()) Text(ui(UiR.string.search_hint), color = Muted); inner() } })
-            XButton(onClick = submit, enabled = draft.isNotBlank(), modifier = Modifier.focusRequester(searchActionFocus),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) { Text(ui(UiR.string.search)) }
+        val submit = { submitQuery(draft); Unit }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BasicTextField(value = draft, onValueChange = { if (it.length <= 500 && it.none(Char::isISOControl)) draft = it },
+                    singleLine = true, textStyle = TextStyle(color = XViewColors.text), cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    modifier = Modifier.weight(1f).height(40.dp).focusRequester(searchFieldFocus)
+                        .onFocusChanged { fieldFocused = it.isFocused }.clip(shape).background(Panel)
+                        .border(if (fieldFocused) 2.dp else 1.dp, if (fieldFocused) Accent else Muted, shape)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    decorationBox = { inner -> Box { if (draft.isEmpty()) Text(ui(UiR.string.search_hint), color = Muted); inner() } })
+                XButton(onClick = submit, enabled = draft.isNotBlank(), modifier = Modifier.focusRequester(searchActionFocus),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) { Text(ui(UiR.string.search)) }
+            }
+            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                SearchToggle(ui(UiR.string.search_sort_latest), searchSort == SearchSort.LATEST) { searchSortName = SearchSort.LATEST.name }
+                SearchToggle(ui(UiR.string.search_sort_top), searchSort == SearchSort.TOP) { searchSortName = SearchSort.TOP.name }
+            }
+            if (searchHistory.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ui(UiR.string.search_history_title), style = MaterialTheme.typography.labelSmall, color = Muted)
+                    searchHistory.forEach { entry ->
+                        XButton(onClick = { submitQuery(entry) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.colors(containerColor = Panel, contentColor = Muted,
+                                focusedContainerColor = Accent, focusedContentColor = Canvas)) {
+                            Text(entry, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    XButton(onClick = {
+                        searchHistory = emptyList()
+                        searchHistoryPrefs.edit().remove("entries").apply()
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(ui(UiR.string.search_history_clear), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
         }
     }
     val navigation: @Composable () -> Unit = {
@@ -178,12 +222,13 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
         page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, playerMedia)
         page == LibraryPage.SEARCH && submitted.isEmpty() -> LibraryFrame(title, navigation) { Text(ui(UiR.string.search_intro), color = Muted) }
         else -> {
-            val repository = remember(home, library, page, submitted) {
+            val repository = remember(home, library, page, submitted, searchSort) {
                 val destination = page
                 val keyword = submitted
+                val sort = searchSort
                 object : TimelineRepository {
                     override suspend fun getTimeline(request: TimelineRequest): Page<Post> = when(destination) {
-                        LibraryPage.SEARCH -> library.searchVideos(keyword, request)
+                        LibraryPage.SEARCH -> library.searchVideos(keyword, request, sort)
                         LibraryPage.LIKES -> library.likedVideos(request)
                         else -> home.getTimeline(request)
                     }
@@ -198,6 +243,17 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
             }
         }
     }
+    }
+}
+
+@Composable
+private fun SearchToggle(label: String, selected: Boolean, onClick: () -> Unit) {
+    XButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = if (selected) Accent.copy(alpha = .22f) else Panel,
+            contentColor = if (selected) Accent else Muted,
+            focusedContainerColor = Accent, focusedContentColor = Canvas)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

@@ -166,4 +166,24 @@
     <string name="like_failed">Could not update like. Please try again.</string>
     <string name="like_label">Like</string>
     <string name="liked_label">Liked</string>
+    <string name="filter_duration_all">All lengths</string>
+    <string name="filter_duration_short">&lt; 30s</string>
+    <string name="filter_duration_medium">30s–3m</string>
+    <string name="filter_duration_long">3–10m</string>
+    <string name="filter_duration_very_long">&gt; 10m</string>
+    <string name="filter_orientation_all">All screens</string>
+    <string name="filter_landscape">Landscape</string>
+    <string name="filter_portrait">Portrait</string>
+    <string name="filter_gifs">GIF</string>
+    <string name="filter_original">Originals only</string>
+    <string name="filter_sort_default">Timeline order</string>
+    <string name="filter_sort_duration_desc">Longest first</string>
+    <string name="filter_sort_duration_asc">Shortest first</string>
+    <string name="filter_sort_likes">Most liked</string>
+    <string name="filter_reset">Reset filters</string>
+    <string name="filter_empty">No videos match these filters. Keep loading or reset the filters.</string>
+    <string name="search_sort_latest">Latest</string>
+    <string name="search_sort_top">Top</string>
+    <string name="search_history_title">Recent:</string>
+    <string name="search_history_clear">Clear history</string>
 </resources>

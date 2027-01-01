@@ -39,7 +39,10 @@ import kotlinx.coroutines.delay
 internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, back: () -> Unit,
     onQueueLow: () -> Unit = {}, actions: PlayerActions = PlayerActions()) {
     val ui = rememberStrings()
-    val queue = remember(post.id) { PlaybackPolicy.queue(posts.ifEmpty { listOf(post) }) }
+    val queue = remember(posts, post.id) {
+        val list = PlaybackPolicy.queue(posts.ifEmpty { listOf(post) })
+        if (list.none { it.post.id == post.id }) PlaybackPolicy.queue(listOf(post)) else list
+    }
     var index by rememberSaveable(post.id) { mutableIntStateOf(queue.indexOfFirst { it.post.id == post.id }.coerceAtLeast(0)) }
     val exit = remember { FocusRequester() }
     val context = LocalContext.current.applicationContext
