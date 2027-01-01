@@ -145,7 +145,7 @@ private fun relativeLabel(ui: UiStrings, post: Post): String {
     }
 }
 
-internal fun likeSummary(state: LikeState): String =
+fun likeSummary(state: LikeState): String =
     "${if (state.liked) "\u2665" else "\u2661"}${state.likeCount?.let { " $it" } ?: ""}"
 
 @Composable

@@ -359,8 +359,9 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
                                 Text(ui(UiR.string.user_handle, item.username), color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        if (!item.description.isNullOrBlank()) {
-                            Text(item.description, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        val description = item.description
+                        if (!description.isNullOrBlank()) {
+                            Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall, color = Muted)
                         }
                         Text(ui(UiR.string.videos), style = MaterialTheme.typography.labelSmall, color = Accent)

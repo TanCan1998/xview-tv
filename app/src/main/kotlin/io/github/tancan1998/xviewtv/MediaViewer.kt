@@ -586,7 +586,6 @@ private fun applyImmersive(window: android.view.Window, enabled: Boolean) {
             controller?.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             controller?.show(android.view.WindowInsets.Type.systemBars())
-            controller?.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_DEFAULT
         }
     } else {
         @Suppress("DEPRECATION")
