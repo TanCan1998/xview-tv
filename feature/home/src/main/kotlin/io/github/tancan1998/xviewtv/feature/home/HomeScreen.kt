@@ -23,8 +23,11 @@ import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import io.github.tancan1998.xviewtv.core.domain.*
 import io.github.tancan1998.xviewtv.core.model.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.time.Instant
+
+private enum class RequestMode { INITIAL, REFRESH, MORE }
 
 /** Survives rotation/process restore without adding a saveable model dependency to core:domain. */
 private val CriteriaSaver = listSaver<VideoFilterCriteria, String>(
@@ -48,7 +51,7 @@ private val CriteriaSaver = listSaver<VideoFilterCriteria, String>(
 fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, language: String, onMediaVisibility: (Boolean) -> Unit = {},
     title: String? = null, header: @Composable () -> Unit = {}, secondaryHeader: @Composable () -> Unit = {},
     initialFocus: FocusRequester? = null,
-    image: @Composable (String?, Modifier) -> Unit,
+    image: @Composable (String?, Modifier, Int) -> Unit,
     media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
     actions: PlayerActions = PlayerActions(),
     likeStates: Map<String, Boolean> = emptyMap(), likePending: Set<String> = emptySet(),
@@ -60,15 +63,19 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     // Page snapshots restore instantly; a snapshot inside the refresh interval skips the request.
     val restored = remember(repository, cacheKey) { cacheKey?.let { cache?.get(it) } }
     val restoredFresh = remember(restored) {
-        restored != null && FeedCachePolicy.isFresh(restored.fetchedAt, java.time.Instant.now())
+        restored != null && FeedCachePolicy.isFresh(restored.fetchedAt, Instant.now())
     }
     val window = remember(repository) {
         TimelineWindow().also { w -> restored?.value?.let { w.restore(it.posts, it.cursor, it.hasMore) } }
     }
     var posts by remember(repository) { mutableStateOf(restored?.value?.posts ?: emptyList()) }
     var hasMore by remember(repository) { mutableStateOf(restored?.value?.hasMore ?: true) }
-    var loading by remember(repository) { mutableStateOf(restored == null) }
+    // Three explicit loading states: first load, pull/manual refresh, and incremental paging.
+    var initialLoading by remember(repository) { mutableStateOf(restored == null) }
+    var refreshing by remember(repository) { mutableStateOf(false) }
+    var loadingMore by remember(repository) { mutableStateOf(false) }
     var message by remember(repository) { mutableStateOf("") }
+    var refreshError by remember(repository) { mutableStateOf("") }
     val filter = MediaFilter.VIDEOS
     val filterVideos = remember { FilterAndSortVideos() }
     val appContext = LocalContext.current.applicationContext
@@ -79,34 +86,80 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     }
     LaunchedEffect(criteria) { filterStore.edit().putString("criteria", VideoFilterCodec.encode(criteria)).apply() }
     var selected by remember { mutableStateOf<Post?>(null) }
-    var visibleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var restoreId by remember { mutableStateOf<String?>(null) }
+    var requestMode by remember(repository) {
+        mutableStateOf(if (restored != null && !restoredFresh) RequestMode.REFRESH else RequestMode.INITIAL)
+    }
+    var manualRefresh by remember(repository) { mutableStateOf(false) }
     var pageRequest by remember(repository) { mutableIntStateOf(if (restoredFresh) 0 else 1) }
-    var reset by remember(repository) { mutableStateOf(false) }
     val refreshFocus = remember { FocusRequester() }
     val grid = rememberLazyGridState()
+    // Relative time baseline: one shared ticker per minute instead of Instant.now() per card.
+    var now by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(Unit) { while (true) { delay(60_000); now = Instant.now() } }
+    val requestRefresh: () -> Unit = {
+        if (!initialLoading && !refreshing && !loadingMore) {
+            requestMode = RequestMode.REFRESH
+            manualRefresh = true
+            pageRequest++
+        }
+    }
+    val requestMore: () -> Unit = {
+        if (!initialLoading && !refreshing && !loadingMore && hasMore) {
+            requestMode = RequestMode.MORE
+            pageRequest++
+        }
+    }
     LaunchedEffect(repository, pageRequest) {
         if (pageRequest == 0) return@LaunchedEffect
-        if (reset) { window.clear(); posts = emptyList(); hasMore = true; reset = false }
-        if (!window.hasMore) return@LaunchedEffect
-        loading = window.posts.isEmpty(); message = ""
+        val mode = requestMode
+        val spinnerRefresh = mode == RequestMode.REFRESH && manualRefresh && window.posts.isNotEmpty()
+        when {
+            mode == RequestMode.MORE -> loadingMore = true
+            mode == RequestMode.REFRESH && window.posts.isNotEmpty() -> if (spinnerRefresh) refreshing = true
+            else -> initialLoading = true
+        }
+        if (mode == RequestMode.REFRESH) refreshError = ""
+        message = ""
         try {
-            val anchor = posts.firstOrNull()?.id
-            var pages = 0
-            do {
-                val page = repository.getTimeline(TimelineRequest(limit = 40, cursor = window.cursor))
-                val videoPosts = FilterMedia()(page.items, filter)
-                window.append(page.copy(items = videoPosts))
+            if (mode == RequestMode.MORE) {
+                if (!window.hasMore) return@LaunchedEffect
+                val anchor = posts.firstOrNull()?.id
+                var pages = 0
+                do {
+                    val page = repository.getTimeline(TimelineRequest(limit = 40, cursor = window.cursor))
+                    window.append(page.copy(items = FilterMedia()(page.items, filter)))
+                    posts = window.posts
+                    hasMore = window.hasMore
+                    pages++
+                } while (window.hasMore && filterVideos(window.posts, criteria).size < 8 && pages < 4)
+                if (anchor != null && posts.none { it.id == anchor }) grid.scrollToItem(0)
+            } else {
+                // Initial load and stale-cache refresh always re-read from the head cursor; the
+                // fresh window atomically replaces the old one only after every page succeeds.
+                val fresh = TimelineWindow()
+                var pages = 0
+                do {
+                    val page = repository.getTimeline(TimelineRequest(limit = 40, cursor = fresh.cursor))
+                    fresh.append(page.copy(items = FilterMedia()(page.items, filter)))
+                    pages++
+                } while (fresh.hasMore && filterVideos(fresh.posts, criteria).size < 8 && pages < 4)
+                window.restore(fresh.posts, fresh.cursor, fresh.hasMore)
                 posts = window.posts
                 hasMore = window.hasMore
-                pages++
-            } while (window.hasMore && filterVideos(window.posts, criteria).size < 8 && pages < 4)
-            if (anchor != null && posts.none { it.id == anchor }) grid.scrollToItem(0)
+            }
             if (cacheKey != null) cache?.put(cacheKey, FeedSnapshot(window.posts, window.cursor, window.hasMore))
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: ContentFailure) { message = ui.failure(failure.userMessage) }
-        catch (_: Exception) { message = ui(UiR.string.feed_error) }
-        finally { loading = false }
+        catch (failure: ContentFailure) {
+            if (mode == RequestMode.REFRESH && window.posts.isNotEmpty()) refreshError = ui.failure(failure.userMessage)
+            else message = ui.failure(failure.userMessage)
+        }
+        catch (_: Exception) {
+            if (mode == RequestMode.REFRESH && window.posts.isNotEmpty()) refreshError = ui(UiR.string.feed_error)
+            else message = ui(UiR.string.feed_error)
+        } finally {
+            initialLoading = false; refreshing = false; loadingMore = false; manualRefresh = false
+        }
     }
     LaunchedEffect(repository) { if (tv) (initialFocus ?: refreshFocus).requestFocus() }
     val visible = remember(posts, criteria) {
@@ -116,23 +169,41 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
         )
     }
     // A narrowing filter can hide most of the loaded window: keep filling until the grid has content.
-    LaunchedEffect(criteria, visible.size, loading, hasMore, selected) {
-        if (!loading && hasMore && selected == null && message.isEmpty() && visible.size < 8) pageRequest++
+    LaunchedEffect(criteria, visible.size, initialLoading, refreshing, loadingMore, hasMore, selected) {
+        if (!initialLoading && !refreshing && !loadingMore && hasMore && selected == null && message.isEmpty() && visible.size < 8) {
+            requestMode = RequestMode.MORE
+            pageRequest++
+        }
     }
-    LaunchedEffect(grid, visible) {
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
-            .distinctUntilChanged().collectLatest { visibleIds = it }
-    }
-    LaunchedEffect(visibleIds, loading, hasMore, selected) {
-        val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (!loading && selected == null && hasMore && message.isEmpty() && visible.isNotEmpty() && last >= visible.size - 4) pageRequest++
+    val canLoadMore by rememberUpdatedState(
+        !initialLoading && !refreshing && !loadingMore && hasMore && selected == null &&
+            message.isEmpty() && refreshError.isEmpty() && visible.isNotEmpty()
+    )
+    // Boolean-only snapshot: scrolling no longer pushes a changing id set into composition.
+    LaunchedEffect(grid) {
+        snapshotFlow {
+            val info = grid.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd && canLoadMore) {
+                requestMode = RequestMode.MORE
+                pageRequest++
+            }
+        }
     }
     DisposableEffect(Unit) { onDispose { onMediaVisibility(false) } }
     BackHandler(enabled = selected != null) { restoreId = selected?.id; selected = null; onMediaVisibility(false) }
+    val horizontalPadding = if (compact) 12.dp else 36.dp
+    val verticalPadding = if (compact) 8.dp else 16.dp
+    val groupGapInner = if (compact) 8.dp else 10.dp
+    val groupGap12 = if (compact) 10.dp else 16.dp
+    val groupGap23 = if (compact) 12.dp else 20.dp
+    val titleGap = if (compact) 6.dp else 10.dp
     Box(Modifier.fillMaxSize().background(Canvas)) {
-        if (selected == null) Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 16.dp else 36.dp, vertical = if (compact) 12.dp else 16.dp)) {
-            // Group 1 — brand and main navigation, tight 10dp inside the group.
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (selected == null) Column(Modifier.fillMaxSize().padding(horizontal = horizontalPadding, vertical = verticalPadding)) {
+            // Group 1 — brand and main navigation.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(groupGapInner)) {
                 // Phone/tablet: one compact title row; TV folds the brand into the navigation row below.
                 if (!tv) Row(Modifier.fillMaxWidth().padding(end = 64.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -140,7 +211,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                     Text(title ?: ui(UiR.string.following), style = XViewTypography.hint, color = Muted,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
-                if (tv) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                if (tv) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(ui(UiR.string.app_title), style = XViewTypography.screenBrand, color = XViewColors.text)
@@ -148,7 +219,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(Modifier.weight(1f)) { header() }
-                    XButton(onClick = { if (!loading) { reset = true; pageRequest++ } }, enabled = !loading,
+                    XButton(onClick = requestRefresh, enabled = !initialLoading && !refreshing && !loadingMore,
                         modifier = Modifier.focusRequester(refreshFocus),
                         colors = ButtonDefaults.colors(containerColor = Panel, contentColor = Muted,
                             focusedContainerColor = Accent, focusedContentColor = Canvas)) {
@@ -156,116 +227,125 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                     }
                 } else header()
             }
-            // Group 2 — search block and filter bar, 16dp away from navigation.
-            Spacer(Modifier.height(16.dp))
+            // Group 2 — search block and filter bar.
+            Spacer(Modifier.height(groupGap12))
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 secondaryHeader()
-                FilterBar(criteria) { criteria = it }
+                FilterBar(criteria, compact, tv) { criteria = it }
             }
-            // Group 3 — content feed, 20dp away from filters; title row hugs the grid at 10dp.
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(ui(UiR.string.latest), style = XViewTypography.sectionTitle, color = XViewColors.text, modifier = Modifier.weight(1f))
-                Text(ui(UiR.string.feed_count, visible.size, language), style = XViewTypography.meta, color = Muted)
-            }
-            if (notice.isNotEmpty()) Text(notice, style = XViewTypography.hint, color = XViewColors.warning)
-            PullRefreshLayout(refreshing = loading && posts.isEmpty(),
-                atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 },
-                onRefresh = { if (!loading) { reset = true; pageRequest++ } }, modifier = Modifier.weight(1f)) {
-            // Phone grid stays two columns: min width leaves room for two 16:9 cards plus spacing.
-            LazyVerticalGrid(columns = GridCells.Adaptive(if (compact) 168.dp else 240.dp), state = grid, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp, start = 4.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 24.dp)) {
-                if (loading && visible.isEmpty()) {
-                    items(if (compact) 3 else 6, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaSkeleton() }
+            // Group 3 — content feed; the title row hugs the grid at a 6dp/10dp gap.
+            Spacer(Modifier.height(groupGap23))
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(titleGap)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ui(UiR.string.latest), style = XViewTypography.sectionTitle, color = XViewColors.text, modifier = Modifier.weight(1f))
+                    Text(ui(UiR.string.feed_count, visible.size, language), style = XViewTypography.meta, color = Muted)
                 }
-                items(visible, key = { it.id }, contentType = { "media-post" }) { post ->
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(restoreId, selected) {
-                        if (restoreId == post.id && selected == null) { if (tv) focus.requestFocus(); restoreId = null }
+                if (notice.isNotEmpty()) Text(notice, style = XViewTypography.hint, color = XViewColors.warning)
+                if (refreshError.isNotEmpty()) Text(refreshError, style = XViewTypography.hint, color = XViewColors.warning)
+                PullRefreshLayout(refreshing = refreshing,
+                    atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 },
+                    onRefresh = requestRefresh, modifier = Modifier.weight(1f)) {
+                    val columns = if (compact) GridCells.Fixed(2) else GridCells.Adaptive(240.dp)
+                    val contentPadding = when {
+                        compact -> PaddingValues(top = 4.dp, bottom = 20.dp)
+                        tv -> PaddingValues(12.dp)
+                        else -> PaddingValues(top = 6.dp, bottom = 24.dp, start = 4.dp, end = 4.dp)
                     }
-                    MediaPostCard(post, translator, language, selected == null && post.id in visibleIds, image,
-                        modifier = Modifier.focusRequester(focus), onClick = { selected = post; onMediaVisibility(true) },
-                        likeState = LikePolicy.state(post, likeStates),
-                        likePending = post.id in likePending, onToggleLike = { onToggleLike(post) })
-                }
-                item(key = "pagination", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        when {
-                            loading -> LoadingIndicator(label = ui(UiR.string.loading))
-                            message.isNotEmpty() -> XButton(onClick = { pageRequest++ }) {
-                                Text(ui(UiR.string.retry, message), style = XViewTypography.chip, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    LazyVerticalGrid(columns = columns, state = grid, modifier = Modifier.fillMaxSize(),
+                        contentPadding = contentPadding,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else if (tv) 24.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else if (tv) 24.dp else 20.dp)) {
+                        if (initialLoading && visible.isEmpty()) {
+                            items(6, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaSkeleton(compact = compact) }
+                        }
+                        items(visible, key = { it.id }, contentType = { "media-post" }) { post ->
+                            val focus = remember { FocusRequester() }
+                            LaunchedEffect(restoreId, selected) {
+                                if (restoreId == post.id && selected == null) { if (tv) focus.requestFocus(); restoreId = null }
                             }
-                            visible.isEmpty() -> {
-                                Text(ui(UiR.string.filter_empty), style = XViewTypography.body, color = XViewColors.textSecondary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (hasMore) XButton(onClick = { pageRequest++ }) { Text(ui(UiR.string.load_more), style = XViewTypography.chip) }
-                                    if (!criteria.isDefault) XButton(onClick = { criteria = VideoFilterCriteria() }) {
-                                        Text(ui(UiR.string.filter_reset), style = XViewTypography.chip)
+                            MediaPostCard(post, translator, language, now, image,
+                                modifier = Modifier.focusRequester(focus), onClick = { selected = post; onMediaVisibility(true) },
+                                likeState = LikePolicy.state(post, likeStates),
+                                likePending = post.id in likePending, onToggleLike = { onToggleLike(post) },
+                                compact = compact)
+                        }
+                        item(key = "pagination", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = if (compact) 12.dp else 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
+                                when {
+                                    initialLoading || loadingMore -> LoadingIndicator(label = ui(UiR.string.loading))
+                                    message.isNotEmpty() -> XButton(onClick = {
+                                        requestMode = if (window.posts.isEmpty()) RequestMode.INITIAL else RequestMode.MORE
+                                        pageRequest++
+                                    }) { Text(ui(UiR.string.retry, message), style = XViewTypography.chip, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                    visible.isEmpty() -> {
+                                        Text(ui(UiR.string.filter_empty), style = XViewTypography.body, color = XViewColors.textSecondary)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (hasMore) XButton(onClick = requestMore) { Text(ui(UiR.string.load_more), style = XViewTypography.chip) }
+                                            if (!criteria.isDefault) XButton(onClick = { criteria = VideoFilterCriteria() }) {
+                                                Text(ui(UiR.string.filter_reset), style = XViewTypography.chip)
+                                            }
+                                        }
                                     }
+                                    hasMore -> XButton(onClick = requestMore) { Text(ui(UiR.string.load_more), style = XViewTypography.chip) }
+                                    else -> Text(ui(UiR.string.feed_end), style = XViewTypography.body, color = Muted)
                                 }
                             }
-                            hasMore -> XButton(onClick = { pageRequest++ }) { Text(ui(UiR.string.load_more), style = XViewTypography.chip) }
-                            else -> Text(ui(UiR.string.feed_end), style = XViewTypography.body, color = Muted)
                         }
                     }
                 }
             }
-            }
-            }
             if (tv) Text(ui(UiR.string.nav_hint), style = XViewTypography.hint, color = Muted, modifier = Modifier.padding(top = 8.dp))
         }
         selected?.let { post ->
-            media(post, visible, { restoreId = post.id; selected = null; onMediaVisibility(false) },
-                { if (!loading && hasMore) pageRequest++ }, actions)
+            media(post, visible, { restoreId = post.id; selected = null; onMediaVisibility(false) }, requestMore, actions)
         }
     }
 }
 
 /**
  * Horizontally scrollable D-pad chip bar: filter dimensions stay grouped together, and a hairline
- * divider separates them from the sort/reset group.
+ * divider separates them from the sort/reset group. Phone chips are tighter than TV chips.
  */
 @Composable
-private fun FilterBar(criteria: VideoFilterCriteria, update: (VideoFilterCriteria) -> Unit) {
+private fun FilterBar(criteria: VideoFilterCriteria, compact: Boolean, tv: Boolean, update: (VideoFilterCriteria) -> Unit) {
     val ui = rememberStrings()
-    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = if (tv) 4.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         item(key = "duration") {
-            FilterChip(durationLabel(ui, criteria.duration), criteria.duration != DurationFilter.ALL) { update(criteria.nextDuration()) }
+            FilterChip(durationLabel(ui, criteria.duration), criteria.duration != DurationFilter.ALL, compact, tv) { update(criteria.nextDuration()) }
         }
         item(key = "orientation") {
-            FilterChip(orientationLabel(ui, criteria.orientation), criteria.orientation != OrientationFilter.ALL) { update(criteria.nextOrientation()) }
+            FilterChip(orientationLabel(ui, criteria.orientation), criteria.orientation != OrientationFilter.ALL, compact, tv) { update(criteria.nextOrientation()) }
         }
         item(key = "gifs") {
-            FilterChip(ui(UiR.string.filter_gifs), criteria.includeGifs) { update(criteria.copy(includeGifs = !criteria.includeGifs)) }
+            FilterChip(ui(UiR.string.filter_gifs), criteria.includeGifs, compact, tv) { update(criteria.copy(includeGifs = !criteria.includeGifs)) }
         }
         item(key = "originals") {
-            FilterChip(ui(UiR.string.filter_original), criteria.excludeReposts) { update(criteria.copy(excludeReposts = !criteria.excludeReposts)) }
+            FilterChip(ui(UiR.string.filter_original), criteria.excludeReposts, compact, tv) { update(criteria.copy(excludeReposts = !criteria.excludeReposts)) }
         }
         item(key = "divider") {
-            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(18.dp).background(XViewColors.outline))
+            Box(Modifier.padding(horizontal = if (compact) 2.dp else 4.dp).width(1.dp).height(18.dp).background(XViewColors.outline))
         }
         item(key = "sort") {
-            FilterChip(sortLabel(ui, criteria.sort), criteria.sort != VideoSortOrder.DEFAULT) { update(criteria.nextSort()) }
+            FilterChip(sortLabel(ui, criteria.sort), criteria.sort != VideoSortOrder.DEFAULT, compact, tv) { update(criteria.nextSort()) }
         }
         item(key = "reset") {
-            FilterChip(ui(UiR.string.filter_reset), selected = false, enabled = !criteria.isDefault) { update(VideoFilterCriteria()) }
+            FilterChip(ui(UiR.string.filter_reset), selected = false, compact = compact, tv = tv, enabled = !criteria.isDefault) { update(VideoFilterCriteria()) }
         }
     }
 }
 
 @Composable
-private fun FilterChip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val tv = isTelevision()
+private fun FilterChip(label: String, selected: Boolean, compact: Boolean, tv: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     XButton(onClick = onClick, enabled = enabled,
-        modifier = Modifier.heightIn(min = if (tv) 40.dp else 38.dp)
+        modifier = Modifier.heightIn(min = if (compact) 34.dp else if (tv) 40.dp else 38.dp)
             .border(1.dp, if (selected) XViewColors.primary.copy(alpha = .6f) else XViewColors.outline, XViewShapes.pill),
         shape = ButtonDefaults.shape(shape = XViewShapes.pill),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+        contentPadding = if (compact) PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        else PaddingValues(horizontal = 16.dp, vertical = 9.dp),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) XViewColors.primary.copy(alpha = .2f) else Panel,
             contentColor = if (selected) XViewColors.text else XViewColors.textSecondary,

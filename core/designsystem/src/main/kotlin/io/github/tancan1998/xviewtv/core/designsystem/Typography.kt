@@ -23,6 +23,10 @@ object XViewTypography {
     val chip = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp)
     val meta = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp, fontFeatureSettings = "tnum")
     val hint = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp)
+    // Compact two-column phone card scale.
+    val compactAuthor = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp)
+    val compactBody = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Normal, lineHeight = 17.sp)
+    val compactMeta = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, lineHeight = 15.sp, fontFeatureSettings = "tnum")
 }
 
 /** Maps the shared scale onto MaterialTheme so untouched screens inherit the same hierarchy. */

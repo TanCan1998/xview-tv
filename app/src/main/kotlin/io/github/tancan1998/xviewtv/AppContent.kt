@@ -30,7 +30,7 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
         key(account.id) { if (started) {
             var client by remember(account, proxy) { mutableStateOf<XWebClient?>(null) }
             val owned = remember(account, proxy) { java.util.concurrent.atomic.AtomicReference<XWebClient?>(null) }
-            val images = remember(account, proxy) { MediaImages(proxy) }
+            val images = remember(account, proxy) { MediaImages(context, proxy) }
             // Account-scoped in-memory resume table; cleared automatically when the account changes.
             val resume = remember(account.id) { ResumePositions() }
             var error by remember(account, proxy) { mutableStateOf(false) }
@@ -40,7 +40,8 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
                 try {
                     val saved = withContext(Dispatchers.IO) { SessionVault(context).load() }
                     check(saved?.account?.id == account.id)
-                    val created = XWebClient(proxy, saved!!.session, account.id, account.username)
+                    val created = XWebClient(proxy, saved!!.session, account.id, account.username,
+                        snapshots = ProtocolSnapshotPrefs(context))
                     owned.set(created); client = created
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { error = true }
@@ -52,10 +53,10 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             } else locale.language.ifBlank { "en" }
             client?.let { web ->
                 LibraryScreen(web, web, web, lang, onMediaVisibility = { mediaOverlay?.value = it },
-                    image = { url, modifier -> RemoteImage(images, url, modifier) },
+                    image = { url, modifier, maxPx -> RemoteImage(images, url, modifier, maxPx = maxPx) },
                     media = { post, queue, back, more, actions ->
                         MediaViewer(post, queue, proxy, back, more, actions, translator = web, language = lang, resume = resume,
-                            avatar = { url, modifier -> RemoteImage(images, url, modifier) })
+                            avatar = { url, modifier -> RemoteImage(images, url, modifier, maxPx = 160) })
                     },
                     accountKey = account.id, engagement = web)
             } ?: DetailPage(ui(UiR.string.app_title), ui(if (error) UiR.string.restore_failed else UiR.string.restoring)) {

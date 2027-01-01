@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -77,12 +78,23 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     }
     val entryKey = entry?.let { "${it.post.id}:${it.media.id}" }
     val cancelEnd = remember(entryKey) { mutableStateOf<(() -> Unit)?>(null) }
-    // One connection pool per proxy configuration; switching videos reuses it instead of rebuilding TLS.
+    // One connection pool and one ExoPlayer per MediaViewer session: switching videos only swaps
+    // the media item, keeping the decoder and surface warm instead of rebuilding a black screen.
     val sharedClient = remember(config) {
         NetworkPolicy.client(config).newBuilder().readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
             .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build()
     }
-    DisposableEffect(sharedClient) { onDispose { NetworkPolicy.dispose(sharedClient) } }
+    val sharedPlayer = remember(config) {
+        buildPlayer(context, sharedClient, preferences.seekBack(), preferences.seekForward())
+    }
+    DisposableEffect(sharedPlayer) {
+        if (BuildConfig.DEBUG) PlayerDiagnostics.active.incrementAndGet()
+        onDispose {
+            if (BuildConfig.DEBUG) PlayerDiagnostics.active.decrementAndGet()
+            sharedPlayer.stop(); sharedPlayer.clearMediaItems(); sharedPlayer.release()
+            NetworkPolicy.dispose(sharedClient)
+        }
+    }
     val changeEndBehavior: (EndBehavior) -> Unit = { value ->
         endBehavior = value
         preferences.saveEndBehavior(value)
@@ -95,8 +107,8 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     if (tv) {
         BackHandler { exit() }
         val attachment = entry?.media
-        if (entry != null && attachment != null && attachment !is Photo) key(entry.post.id, attachment.id, config) {
-            OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
+        if (entry != null && attachment != null && attachment !is Photo) key(entry.post.id, attachment.id) {
+            OpenSourcePlayer(sharedPlayer, attachment, preferences.seekBack(), preferences.seekForward(),
                 resumeKey = "${entry.post.id}:${attachment.id}", resume = resume,
                 speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
                 qualityPreference = qualityPreference, onQualityPreference = changeQualityPreference,
@@ -138,8 +150,8 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
         if (current == null) Text(ui(UiR.string.media_unavailable), Modifier.align(Alignment.Center), color = XViewColors.text)
         else when (val attachment = current.media) {
             is Photo -> Text(ui(UiR.string.media_unavailable), Modifier.align(Alignment.Center), color = XViewColors.text)
-            else -> key(current.post.id, attachment.id, config) {
-                OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
+            else -> key(current.post.id, attachment.id) {
+                OpenSourcePlayer(sharedPlayer, attachment, preferences.seekBack(), preferences.seekForward(),
                     resumeKey = "${current.post.id}:${attachment.id}", resume = resume,
                     speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
                     qualityPreference = qualityPreference, onQualityPreference = changeQualityPreference,
@@ -159,16 +171,34 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun buildPlayer(context: Context, client: OkHttpClient, rewind: Int, forward: Int): ExoPlayer {
+    // Codec capability filtering remains with Media3; stable sorting keeps platform order within each group.
+    val selector = MediaCodecSelector { mime, secure, tunneling ->
+        MediaCodecUtil.getDecoderInfos(mime, secure, tunneling).sortedByDescending { it.hardwareAccelerated }
+    }
+    val renderers = DefaultRenderersFactory(context).setMediaCodecSelector(selector)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF).setEnableDecoderFallback(true)
+    return ExoPlayer.Builder(context, renderers)
+        .setSeekBackIncrementMs(rewind * 1000L).setSeekForwardIncrementMs(forward * 1000L)
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5000, 15000, 750, 1500)
+            .setTargetBufferBytes(16 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build())
+        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
+        .build()
+}
+
 private enum class PhonePanel { NONE, CONTROLS }
 
 /**
- * One foreground player for one media attachment. Native Media3 controls stay available for touch,
- * D-pad, speed, tracks and seek; every overlay action is a composable sibling of the surface.
+ * One media attachment driven by the shared ExoPlayer. Switching entries only replaces the media
+ * item; position polling runs inside the TV progress bar while controls are visible, so playback
+ * never recomposes the whole tree every half second.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun OpenSourcePlayer(
-    media: MediaAttachment, client: OkHttpClient, rewind: Int, forward: Int,
+    player: ExoPlayer,
+    media: MediaAttachment, rewind: Int, forward: Int,
     resumeKey: String, resume: ResumePositions,
     speed: Float, onSpeed: (Float) -> Unit,
     endBehavior: EndBehavior, onEndBehavior: (EndBehavior) -> Unit,
@@ -205,34 +235,7 @@ private fun OpenSourcePlayer(
         hls != null -> hls
         else -> mp4.lastOrNull()
     }
-    val player = remember(media.id, client) {
-        // Codec capability filtering remains with Media3; stable sorting keeps platform order within each group.
-        val selector = MediaCodecSelector { mime, secure, tunneling ->
-            MediaCodecUtil.getDecoderInfos(mime, secure, tunneling).sortedByDescending { it.hardwareAccelerated }
-        }
-        val renderers = DefaultRenderersFactory(context).setMediaCodecSelector(selector)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF).setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context, renderers)
-            .setSeekBackIncrementMs(rewind * 1000L).setSeekForwardIncrementMs(forward * 1000L)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5000, 15000, 750, 1500)
-                .setTargetBufferBytes(16 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
-            .build().apply {
-                if (BuildConfig.DEBUG) PlayerDiagnostics.active.incrementAndGet()
-                val source = sourceFor(initialQuality)
-                if (source != null && WebTimelineParser.safeUrl(source.url) != null) {
-                    setMediaItem(MediaItem.Builder().setUri(source.url).setMimeType(source.mimeType).build(), resumeAt)
-                    setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-                    repeatMode = if (PlaybackPolicy.loops(endBehavior, media is AnimatedGif)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                    setPlaybackSpeed(PlaybackPolicy.speed(speed))
-                    prepare(); playWhenReady = true
-                }
-            }
-    }
     var error by remember { mutableStateOf("") }
-    var position by remember { mutableLongStateOf(0) }
-    var duration by remember { mutableLongStateOf(0) }
-    var buffered by remember { mutableLongStateOf(0) }
     var boost by remember { mutableStateOf<Float?>(null) }
     var feedback by remember { mutableStateOf("") }
     var feedbackSerial by remember { mutableIntStateOf(0) }
@@ -243,21 +246,25 @@ private fun OpenSourcePlayer(
     var controlsVisible by remember { mutableStateOf(true) }
     var panel by remember { mutableStateOf(PhonePanel.NONE) }
     var captionExpanded by remember(media.id) { mutableStateOf(false) }
+    var buffering by remember { mutableStateOf(player.playbackState == Player.STATE_BUFFERING) }
+    var showBuffering by remember { mutableStateOf(false) }
     val currentUi by rememberUpdatedState(ui)
     val latestNext by rememberUpdatedState(onNext)
     val latestBehavior by rememberUpdatedState(endBehavior)
     val latestRegister by rememberUpdatedState(registerCancel)
     val latestSpeed by rememberUpdatedState(speed)
-    val latestPosition by rememberUpdatedState(position)
-    val latestDuration by rememberUpdatedState(duration)
     val overlayVisible = controlsVisible || panel != PhonePanel.NONE || countdown > 0 || captionExpanded
     LaunchedEffect(feedbackSerial) { if (feedback.isNotEmpty()) { delay(900); feedback = "" } }
-    LaunchedEffect(player) {
-        while (true) {
-            position = player.currentPosition
-            duration = player.duration.coerceAtLeast(0)
-            buffered = player.bufferedPosition.coerceAtLeast(0)
-            delay(500)
+    // Swap the media item on the existing player: no decoder rebuild, no black-screen restart.
+    LaunchedEffect(media.id) {
+        val source = sourceFor(initialQuality)
+        if (source != null && WebTimelineParser.safeUrl(source.url) != null) {
+            player.setMediaItem(MediaItem.Builder().setUri(source.url).setMimeType(source.mimeType).build(), resumeAt)
+            player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            player.repeatMode = if (PlaybackPolicy.loops(endBehavior, media is AnimatedGif)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.setPlaybackSpeed(PlaybackPolicy.speed(speed))
+            player.prepare()
+            player.playWhenReady = true
         }
     }
     LaunchedEffect(media.id) {
@@ -266,17 +273,15 @@ private fun OpenSourcePlayer(
             delay(2600); resumeNotice = ""
         }
     }
+    // Buffering indicator appears only when a stall lasts longer than 250ms (start, quality switch, network).
+    LaunchedEffect(buffering) {
+        if (buffering) { delay(250); showBuffering = true } else showBuffering = false
+    }
     // Screen stays on only while frames are actually playing.
     val hostView = LocalView.current
     DisposableEffect(hostView, playing) {
         hostView.keepScreenOn = playing
         onDispose { hostView.keepScreenOn = false }
-    }
-    // Leaving a video in the middle remembers its progress for this account session.
-    DisposableEffect(media.id, resumeKey) {
-        onDispose {
-            if (ResumePolicy.shouldRemember(latestPosition, latestDuration)) resume.put(resumeKey, latestPosition)
-        }
     }
     val cancelCountdown: () -> Unit = {
         if (countdown > 0) countdown = 0
@@ -333,6 +338,7 @@ private fun OpenSourcePlayer(
         val listener = object : Player.Listener {
             override fun onPlayerError(failure: PlaybackException) { handleFailure(failure) }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_ENDED && media !is AnimatedGif &&
                     latestBehavior == EndBehavior.AUTO_NEXT && latestNext != null && countdown == 0) {
                     countdown = (PlaybackPolicy.AUTO_NEXT_COUNTDOWN_MS / 1000L).toInt()
@@ -360,10 +366,11 @@ private fun OpenSourcePlayer(
         player.addListener(listener); player.addAnalyticsListener(analytics); lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer); view?.finishBoost()
+            val pausedAt = player.currentPosition
+            val total = player.duration
+            if (ResumePolicy.shouldRemember(pausedAt, total)) resume.put(resumeKey, pausedAt)
             view?.apply { this.seek = null; this.speed = null; this.changeSpeed = null; this.feedback = null; this.player = null }; view = null
             player.removeListener(listener); player.removeAnalyticsListener(analytics)
-            player.stop(); player.clearMediaItems(); player.release()
-            if (BuildConfig.DEBUG) PlayerDiagnostics.active.decrementAndGet()
         }
     }
     fun changeQuality(source: VideoVariant, value: Int) {
@@ -425,7 +432,7 @@ private fun OpenSourcePlayer(
             Text(ui(UiR.string.player_error, error), color = MaterialTheme.colorScheme.error, style = XViewTypography.hint)
             val retry: () -> Unit = {
                 val source = sourceFor(quality)
-                if (source != null) applySource(source, quality, position, keepPlaying = true)
+                if (source != null) applySource(source, quality, player.currentPosition, keepPlaying = true)
             }
             if (tv) TvControl(ui(UiR.string.retry_playback), compact = true, click = retry)
             else OverlayChip(ui(UiR.string.retry_playback)) { retry() }
@@ -433,19 +440,20 @@ private fun OpenSourcePlayer(
     }
     if (tv) {
         Box(Modifier.fillMaxSize()) {
-            TvPlayerSurface(player, tvTitle, position, duration, rewind, forward, onBack, onPrevious, onNext, qualityOptions, surface,
+            TvPlayerSurface(player, tvTitle, rewind, forward, onBack, onPrevious, onNext, qualityOptions, surface,
                 likeLabel = likeState?.let { likeSummary(it) }.orEmpty(), likeEnabled = !likePending && likeState != null,
-                onToggleLike = onToggleLike, buffered = buffered,
+                onToggleLike = onToggleLike,
                 endBehavior = endBehavior, onEndBehavior = onEndBehavior,
                 speed = speed, onSpeed = onSpeed,
                 countdown = countdown, nextAuthor = nextPost?.author?.username,
                 onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() }, onCancelCountdown = cancelCountdown,
-                description = { if (post != null) PostCaption(post, translator, language, maxLines = 3) })
+                description = { if (post != null) PostCaption(post, translator, language, maxLines = 3) },
+                buffering = showBuffering)
             if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { retryOrError() }
         }
         return
     }
-    // Phone: full-screen surface with a Media3-controller-linked gradient overlay; no permanent button rows.
+    // Phone: full-screen surface with a Media3-controller-linked gradient overlay; no permanent rows.
     Box(Modifier.fillMaxSize().background(XViewColors.player)) {
         surface()
         val notice = boost?.let { ui(UiR.string.boost, String.format(java.util.Locale.ROOT, "%.1f", it)) } ?: feedback
@@ -459,11 +467,13 @@ private fun OpenSourcePlayer(
                 .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 14.dp, vertical = 8.dp),
                 color = XViewColors.success, style = XViewTypography.chip)
         }
+        if (showBuffering) BufferingOverlay(Modifier.align(Alignment.Center))
         if (overlayVisible) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(120.dp)
                 .background(Brush.verticalGradient(listOf(XViewColors.scrim.copy(alpha = .88f), XViewColors.transparent))))
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(150.dp)
                 .background(Brush.verticalGradient(listOf(XViewColors.transparent, XViewColors.scrim.copy(alpha = .88f)))))
+            // Top bar: back + author identity (weighted so it is never squeezed) + settings gear.
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OverlayChip("←") { onBack() }
@@ -478,7 +488,6 @@ private fun OpenSourcePlayer(
                             focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
                         avatar(post.author.avatarUrl, Modifier.size(28.dp).clip(RoundedCornerShape(50)))
                         Spacer(Modifier.width(8.dp))
-                        // Author name and queue position form one tight identity group (4dp apart).
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = XViewTypography.authorName, color = XViewColors.text)
@@ -487,16 +496,6 @@ private fun OpenSourcePlayer(
                         }
                     }
                 } else Spacer(Modifier.weight(1f))
-                likeState?.let { state ->
-                    OverlayChip(likeSummary(state), active = state.liked, enabled = !likePending) { onToggleLike?.invoke() }
-                }
-                if (post != null) OverlayChip(ui(if (captionExpanded) UiR.string.caption_hide else UiR.string.caption_expand), active = captionExpanded) {
-                    captionExpanded = !captionExpanded
-                    panel = PhonePanel.NONE
-                }
-                if (onFlipOrientation != null) OverlayChip(ui(if (landscape) UiR.string.rotate_portrait else UiR.string.rotate_landscape)) {
-                    onFlipOrientation()
-                }
                 OverlayChip("⚙", active = panel == PhonePanel.CONTROLS) {
                     panel = if (panel == PhonePanel.CONTROLS) PhonePanel.NONE else PhonePanel.CONTROLS
                 }
@@ -534,6 +533,26 @@ private fun OpenSourcePlayer(
                         }
                     }
                 }
+            } else {
+                // Bottom action bar sits just above the Media3 controller: prev / next / like / caption / rotate.
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 84.dp)
+                    .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OverlayChip(ui(UiR.string.previous_video), enabled = onPrevious != null) { onPrevious?.invoke() }
+                    OverlayChip(ui(UiR.string.next_video), enabled = onNext != null) { onNext?.invoke() }
+                    likeState?.let { state ->
+                        OverlayChip(likeSummary(state), active = state.liked, enabled = !likePending,
+                            highlightColor = XViewColors.like) { onToggleLike?.invoke() }
+                    }
+                    if (post != null) OverlayChip(ui(if (captionExpanded) UiR.string.caption_hide else UiR.string.caption_expand), active = captionExpanded) {
+                        captionExpanded = !captionExpanded
+                        panel = PhonePanel.NONE
+                    }
+                    if (onFlipOrientation != null) OverlayChip(ui(if (landscape) UiR.string.rotate_portrait else UiR.string.rotate_landscape)) {
+                        onFlipOrientation()
+                    }
+                }
             }
         }
         if (countdown > 0 && nextPost != null) {
@@ -542,6 +561,16 @@ private fun OpenSourcePlayer(
                 onCancel = cancelCountdown, modifier = Modifier.align(Alignment.Center))
         }
         if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp)) { retryOrError() }
+    }
+}
+
+/** Translucent buffering card shown after a 250ms stall, on both phone and TV. */
+@Composable
+private fun BufferingOverlay(modifier: Modifier = Modifier) {
+    val ui = rememberStrings()
+    Row(modifier.background(XViewColors.scrim.copy(alpha = .72f), XViewShapes.medium).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        LoadingIndicator(label = ui(UiR.string.buffering))
     }
 }
 
@@ -579,18 +608,19 @@ private fun CountdownCard(author: String, seconds: Int, onPlayNow: () -> Unit, o
 
 /** Compact translucent pill used by the phone overlay; touch-capable and focus-visible on every screen. */
 @Composable
-private fun OverlayChip(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun OverlayChip(label: String, active: Boolean = false, enabled: Boolean = true,
+    highlightColor: Color = XViewColors.primary, onClick: () -> Unit) {
     XButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.heightIn(min = 36.dp)
-            .border(1.dp, if (active) XViewColors.primary.copy(alpha = .6f) else XViewColors.outline, XViewShapes.pill),
+            .border(1.dp, if (active) highlightColor.copy(alpha = .6f) else XViewColors.outline, XViewShapes.pill),
         shape = ButtonDefaults.shape(shape = XViewShapes.pill),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.colors(
             containerColor = XViewColors.scrim.copy(alpha = .55f),
-            contentColor = if (active) XViewColors.primary else XViewColors.text,
+            contentColor = if (active) highlightColor else XViewColors.text,
             disabledContainerColor = XViewColors.scrim.copy(alpha = .35f), disabledContentColor = XViewColors.muted,
             focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
-        Text(label, style = XViewTypography.chip, maxLines = 1)
+        Text(label, style = XViewTypography.chip, maxLines = 1, softWrap = false)
     }
 }
 
@@ -634,4 +664,3 @@ private fun applyImmersive(window: android.view.Window, enabled: Boolean) {
         } else android.view.View.SYSTEM_UI_FLAG_VISIBLE
     }
 }
-

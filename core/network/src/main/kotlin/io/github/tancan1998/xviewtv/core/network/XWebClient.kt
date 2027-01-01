@@ -3,8 +3,11 @@ package io.github.tancan1998.xviewtv.core.network
 import io.github.tancan1998.xviewtv.core.domain.*
 import io.github.tancan1998.xviewtv.core.model.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -16,17 +19,20 @@ import kotlin.coroutines.resumeWithException
 
 /** Account/config scoped; no Activity, global job, cookie jar, response or raw JSON retained. */
 class XWebClient internal constructor(private val http: OkHttpClient, private val session: WebSession,
-    private val accountId: String?, private val onEvidence: ((String) -> Unit)?, private val accountHandle: String? = null) : TimelineRepository, VideoLibrary, PostTranslator, PostEngagement, Closeable {
+    private val accountId: String?, private val onEvidence: ((String) -> Unit)?, private val accountHandle: String? = null,
+    private val snapshots: ProtocolSnapshotStore? = null) : TimelineRepository, VideoLibrary, PostTranslator, PostEngagement, Closeable {
     constructor(config: ProxyConfig, session: WebSession, accountId: String? = null, accountHandle: String? = null,
-        onEvidence: ((String) -> Unit)? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence, accountHandle)
+        onEvidence: ((String) -> Unit)? = null, snapshots: ProtocolSnapshotStore? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence, accountHandle, snapshots)
     private val protocolLock = Mutex()
     private val protocols = java.util.concurrent.ConcurrentHashMap<String, Protocol>()
     @Volatile private var closed = false
-    private val translationLock = Mutex()
+    private val translationPermits = Semaphore(2)
+    private val translationsInFlight = HashMap<String, CompletableDeferred<PostTranslation>>()
     private val translations = object : LinkedHashMap<String, PostTranslation>(32, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PostTranslation>?) = size > 160
     }
     private var translationBlockedUntil = 0L
+    private var snapshotsLoaded = false
     private data class Protocol(val query: String, val bearer: String, val features: JSONObject, val toggles: JSONObject,
         val relay: WebProtocolDiscovery.RelayOperation? = null)
     private fun base(url: String, authenticated: Boolean = true): Request.Builder {
@@ -74,7 +80,42 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
     private var discoveredBearer: String? = null
     private data class RelayRoute(val name: String, val url: HttpUrl)
 
+    /** Loads public protocol metadata saved by a previous cold start; never touches session fields. */
+    private fun loadSnapshots() {
+        if (snapshotsLoaded) return
+        snapshotsLoaded = true
+        val store = snapshots ?: return
+        val saved = try { store.load() } catch (_: Exception) { emptyList() }
+        for (snapshot in saved) {
+            if (!snapshot.operation.matches(OPERATION_NAME) || !snapshot.query.matches(QUERY_ID)) continue
+            if (!snapshot.bearer.matches(WEB_BEARER)) continue
+            val features = try { JSONObject(snapshot.features) } catch (_: Exception) { JSONObject() }
+            val toggles = try { JSONObject(snapshot.toggles) } catch (_: Exception) { JSONObject() }
+            val relay = snapshot.relay?.takeIf { it.id.matches(QUERY_ID) && it.name.matches(OPERATION_NAME) }
+                ?.let { WebProtocolDiscovery.RelayOperation(it.id, it.name, it.providers) }
+            protocols[snapshot.operation] = Protocol(snapshot.query, snapshot.bearer, features, toggles, relay)
+            if (discoveredBearer == null) discoveredBearer = snapshot.bearer
+        }
+    }
+    /** Persists only public protocol metadata (no Cookie, csrf or account identifiers). */
+    private fun persistSnapshots() {
+        val store = snapshots ?: return
+        val now = System.currentTimeMillis()
+        val list = protocols.map { (operation, protocol) ->
+            ProtocolSnapshot(
+                operation = operation,
+                query = protocol.query,
+                bearer = protocol.bearer.ifBlank { discoveredBearer.orEmpty() },
+                features = protocol.features.toString(),
+                toggles = protocol.toggles.toString(),
+                relay = protocol.relay?.let { RelaySnapshot(it.id, it.name, it.providers) },
+                savedAtMs = now,
+            )
+        }
+        try { store.save(list) } catch (_: Exception) { }
+    }
     private suspend fun discover(operation: String, rejected: Protocol? = null, route: RelayRoute? = null): Protocol = protocolLock.withLock {
+        loadSnapshots()
         val cached = protocols[operation]
         val bearerFromCache = discoveredBearer
         if (cached != null && bearerFromCache != null) {
@@ -82,9 +123,11 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             if (rejected == null || current != rejected) return@withLock current
         }
         if (rejected != null) {
+            // Expired query id or changed structure: drop both memory and snapshot entries before rediscovering.
             protocols.clear()
             discoveryHtml = null
             discoveredBearer = null
+            try { snapshots?.clear() } catch (_: Exception) { }
         }
         val html = discoveryHtml ?: text(base("https://x.com/home").apply {
             if (rejected != null) cacheControl(CacheControl.FORCE_NETWORK)
@@ -97,7 +140,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
                 discoveryHtml = null
                 throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
             }
-            return@withLock found.also { protocols[operation] = it }
+            return@withLock found.also { protocols[operation] = it; persistSnapshots() }
         }
         val urls = (Regex("https://abs\\.twimg\\.com/responsive-web/client-web(?:-legacy)?/[^\"'<>\\s]+\\.js")
             .findAll(html).map { it.value }.distinct().filter { it.contains("/main.") }.take(2).toList() +
@@ -130,7 +173,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             discoveryHtml = null
             throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
         }
-        found.copy(bearer = bearer).also { protocols[operation] = it }
+        found.copy(bearer = bearer).also { protocols[operation] = it; persistSnapshots() }
     }
     private suspend fun discoverRelay(html: String, entry: String, route: RelayRoute?, operation: String): Protocol? = coroutineScope {
         val kind = if (operation in ENGAGEMENT_OPERATIONS) "mutation" else "query"
@@ -319,15 +362,40 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             json.optJSONObject("data")?.optString(key)?.equals("Done", true) == true
         }
     }
-    override suspend fun translate(post: Post, language: String): PostTranslation = translationLock.withLock {
+    /**
+     * Bounded concurrent translation: two permits shared by all callers, with per post+language
+     * request de-duplication. 401/403/429 still trip the global cooldown window.
+     */
+    override suspend fun translate(post: Post, language: String): PostTranslation {
         require(post.id.matches(Regex("[0-9]{1,30}")) && language.matches(Regex("[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?")))
         val key = "${post.id}|$language"
-        synchronized(translations) { translations[key] }?.let { return@withLock it }
+        synchronized(translations) { translations[key] }?.let { return it }
+        val gate: CompletableDeferred<PostTranslation>
+        val owner: Boolean
+        synchronized(translationsInFlight) {
+            val existing = translationsInFlight[key]
+            if (existing != null) { gate = existing; owner = false }
+            else { gate = CompletableDeferred(); translationsInFlight[key] = gate; owner = true }
+        }
+        if (!owner) return gate.await()
+        try {
+            val result = translationPermits.withPermit { fetchTranslation(post, language, key) }
+            gate.complete(result)
+            return result
+        } catch (failure: Throwable) {
+            gate.completeExceptionally(failure)
+            throw failure
+        } finally {
+            synchronized(translationsInFlight) { translationsInFlight.remove(key) }
+        }
+    }
+    private suspend fun fetchTranslation(post: Post, language: String, key: String): PostTranslation {
+        synchronized(translations) { translations[key] }?.let { return it }
         if (System.currentTimeMillis() < translationBlockedUntil) throw WebSessionFailure("X 翻译暂不可用，保留原文，稍后可重试。")
         val p = discover("HomeLatestTimeline")
         fun authenticated(url: String) = base(url).header("Authorization", "Bearer ${p.bearer}")
             .header("x-twitter-client-language", language)
-        try {
+        return try {
             val payload = JSONObject().put("content_type", "POST").put("id", post.id).put("dst_lang", language)
             val raw = try {
                 text(authenticated("https://x.com/i/api/2/grok/translation.json")
@@ -355,10 +423,14 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
     override fun close() {
         if (closed) return
         closed = true; NetworkPolicy.dispose(http)
-        protocols.clear(); discoveryHtml = null; discoveredBearer = null; synchronized(translations) { translations.clear() }
+        protocols.clear(); discoveryHtml = null; discoveredBearer = null; snapshotsLoaded = false
+        synchronized(translations) { translations.clear() }
+        synchronized(translationsInFlight) { translationsInFlight.clear() }
     }
     companion object {
         private val HANDLE = Regex("[A-Za-z0-9_]{1,30}")
+        private val OPERATION_NAME = Regex("[A-Za-z]{1,40}")
+        private val QUERY_ID = Regex("[A-Za-z0-9_-]{1,80}")
         private val QUERY_OPERATIONS = setOf("HomeLatestTimeline", "SearchTimeline", "Likes", "Following", "UserMedia", "UserTweets")
         private val ENGAGEMENT_OPERATIONS = setOf("FavoriteTweet", "UnfavoriteTweet")
         private val WEB_BEARER = Regex("AAAAA[A-Za-z0-9%_-]{60,200}")

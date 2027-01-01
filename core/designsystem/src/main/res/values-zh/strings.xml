@@ -219,4 +219,7 @@
     <string name="filter_authors_hint">按名称筛选博主</string>
     <string name="filter_clear">清除</string>
     <string name="no_filtered_authors">没有匹配的博主。</string>
+
+    <string name="buffering">正在缓冲…</string>
+    <string name="following_count">显示 %1$d / %2$d 位博主</string>
 </resources>

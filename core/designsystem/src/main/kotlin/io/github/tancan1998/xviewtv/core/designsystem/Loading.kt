@@ -4,15 +4,12 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
@@ -20,42 +17,42 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
-/** Pure draw animation, no fake data, focus targets or network work. */
+/** Flat placeholder block: cheap to draw, no per-frame gradients or animation of its own. */
 @Composable
 fun SkeletonBlock(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val progress by transition.animateFloat(-1f, 2f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "shimmer")
-    val base = MaterialTheme.colorScheme.surface
-    val highlight = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f)
-    val transparent = XViewColors.transparent
-    Canvas(modifier.clip(XViewShapes.medium).clearAndSetSemantics { }) {
-        drawRect(base)
-        val x = progress * size.width
-        drawRect(Brush.linearGradient(listOf(transparent, highlight, transparent),
-            Offset(x - size.width * .6f, 0f), Offset(x + size.width * .6f, size.height)))
-    }
+    val color = MaterialTheme.colorScheme.surface
+    Box(modifier.clip(XViewShapes.medium).background(color).clearAndSetSemantics { })
 }
 
-/** Matches the final card geometry (16:9 cover, author row, two caption lines, meta row). */
+/**
+ * Matches the final card geometry (16:9 cover, author row, caption lines, meta row). One shared
+ * alpha breathing animation (0.55f..0.95f) drives every plain block, keeping first screens smooth.
+ */
 @Composable
-fun MediaSkeleton(modifier: Modifier = Modifier) {
+fun MediaSkeleton(modifier: Modifier = Modifier, compact: Boolean = false) {
     val transition = rememberInfiniteTransition(label = "skeleton")
-    val pulse by transition.animateFloat(.6f, 1f,
-        infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
-    Column(modifier.fillMaxWidth().clip(XViewShapes.card).background(MaterialTheme.colorScheme.surface.copy(alpha = .7f))
-        .graphicsLayer { alpha = pulse }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val pulse by transition.animateFloat(.55f, .95f,
+        infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "pulse")
+    val contentPadding = if (compact) PaddingValues(horizontal = 10.dp, vertical = 8.dp) else PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+    Column(modifier.fillMaxWidth().graphicsLayer { alpha = pulse }.clip(XViewShapes.card)) {
         SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SkeletonBlock(Modifier.size(24.dp))
-            SkeletonBlock(Modifier.width(130.dp).height(14.dp))
-        }
-        SkeletonBlock(Modifier.padding(horizontal = 12.dp).fillMaxWidth(.85f).height(12.dp))
-        SkeletonBlock(Modifier.padding(horizontal = 12.dp).fillMaxWidth(.6f).height(12.dp))
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkeletonBlock(Modifier.width(48.dp).height(10.dp))
-            SkeletonBlock(Modifier.width(40.dp).height(10.dp))
+        Column(Modifier.fillMaxWidth().padding(contentPadding)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
+                SkeletonBlock(if (compact) Modifier.size(22.dp) else Modifier.size(32.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+                    SkeletonBlock(Modifier.fillMaxWidth(if (compact) .55f else .4f).height(if (compact) 12.dp else 14.dp))
+                    SkeletonBlock(Modifier.fillMaxWidth(if (compact) .3f else .25f).height(if (compact) 9.dp else 10.dp))
+                }
+            }
+            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+            SkeletonBlock(Modifier.fillMaxWidth(.92f).height(if (compact) 11.dp else 12.dp))
+            Spacer(Modifier.height(if (compact) 5.dp else 6.dp))
+            SkeletonBlock(Modifier.fillMaxWidth(.7f).height(if (compact) 11.dp else 12.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+                SkeletonBlock(Modifier.width(if (compact) 34.dp else 48.dp).height(if (compact) 9.dp else 10.dp))
+                SkeletonBlock(Modifier.width(if (compact) 34.dp else 44.dp).height(if (compact) 9.dp else 10.dp))
+            }
         }
     }
 }

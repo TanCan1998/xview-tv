@@ -25,6 +25,15 @@ class FeedCacheTest {
         assertNotNull(cache.get("home"))
     }
 
+    @Test fun staleSnapshotStaysReadableForDisplayButIsNotFresh() {
+        val cache = FeedCache<String>(ttlMs = 60_000)
+        cache.put("home", "old-page", t0)
+        val later = t0.plusSeconds(600)
+        // Stale entries are still returned for instant display, but never count as fresh.
+        assertNull(cache.fresh("home", later))
+        assertEquals("old-page", cache.get("home")?.value)
+    }
+
     @Test fun leastRecentlyUsedEntryIsEvicted() {
         val cache = FeedCache<String>(capacity = 2, ttlMs = 60_000)
         cache.put("a", "1", t0); cache.put("b", "2", t0)

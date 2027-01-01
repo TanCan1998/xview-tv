@@ -1,7 +1,15 @@
 package io.github.tancan1998.xviewtv.core.network
 
 import io.github.tancan1998.xviewtv.core.domain.SearchSort
+import io.github.tancan1998.xviewtv.core.model.Author
+import io.github.tancan1998.xviewtv.core.model.Post
+import io.github.tancan1998.xviewtv.core.model.ProviderId
 import io.github.tancan1998.xviewtv.core.model.TimelineRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -122,6 +130,100 @@ class XWebClientTest {
             client.use { it.searchVideos("cats", TimelineRequest(limit = 20, cursor = "next"), sort) }
             assertEquals(listOf(expected), products)
         }
+    }
+
+    @Test fun coldStartUsesProtocolSnapshotWithoutHomeDiscovery() = runBlocking {
+        val bearer = "A".repeat(65)
+        val store = RecordingStore(listOf(ProtocolSnapshot("HomeLatestTimeline", "snapQuery", bearer, "{}", "{}", null, 1L)))
+        val paths = mutableListOf<String>()
+        val client = XWebClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            check(path == "/i/api/graphql/snapQuery/HomeLatestTimeline") { "unexpected request $path" }
+            paths += path
+            assertEquals("Bearer $bearer", request.header("Authorization"))
+            assertNotNull(request.header("Cookie"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body("""{"data":{"timeline":{"instructions":[]}}}""".toResponseBody()).build()
+        }.build(), WebSession.parse("auth_token=synthetic; ct0=synthetic"), "123", null, null, store)
+        client.use { it.getTimeline(TimelineRequest(limit = 10)) }
+        assertEquals(listOf("/i/api/graphql/snapQuery/HomeLatestTimeline"), paths)
+    }
+
+    @Test fun staleSnapshotIsInvalidatedAfter404AndRefreshedProtocolIsSaved() = runBlocking {
+        val bearer = "A".repeat(65)
+        val store = RecordingStore(listOf(ProtocolSnapshot("HomeLatestTimeline", "stale", bearer, "{}", "{}", null, 1L)))
+        var homeLoads = 0
+        val seen = mutableListOf<String>()
+        val client = XWebClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val (code, body) = when {
+                path == "/home" -> {
+                    homeLoads++
+                    200 to "<script src=\"https://abs.twimg.com/responsive-web/client-web/main.fresh.js\"></script>"
+                }
+                request.url.host == "abs.twimg.com" -> {
+                    val id = path.substringAfter("main.").substringBefore('.')
+                    200 to "\"$bearer\";{queryId:\"$id\",operationName:\"HomeLatestTimeline\",metadata:{featureSwitches:[],fieldToggles:[]}}"
+                }
+                path.startsWith("/i/api/graphql/") -> {
+                    seen += path
+                    if (path.contains("/stale/")) 404 to "" else 200 to """{"data":{"timeline":{"instructions":[]}}}"""
+                }
+                else -> error("Unexpected test path: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("t")
+                .body(body.toResponseBody()).build()
+        }.build(), WebSession.parse("auth_token=synthetic; ct0=synthetic"), "123", null, null, store)
+        client.use { it.getTimeline(TimelineRequest(limit = 10)) }
+        assertEquals(1, homeLoads)
+        assertEquals(listOf("/i/api/graphql/stale/HomeLatestTimeline", "/i/api/graphql/fresh/HomeLatestTimeline"), seen)
+        assertTrue(store.cleared)
+        assertEquals("fresh", store.saved.last().query)
+    }
+
+    @Test fun concurrentSamePostTranslationSharesOneRequest() = runBlocking {
+        var calls = 0
+        val bearer = "A".repeat(65)
+        val client = XWebClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val body = when {
+                path == "/home" -> "<script src=\"https://abs.twimg.com/responsive-web/client-web/main.abc.js\"></script>"
+                request.url.host == "abs.twimg.com" ->
+                    "\"$bearer\";{queryId:\"homeid\",operationName:\"HomeLatestTimeline\",metadata:{featureSwitches:[],fieldToggles:[]}}"
+                path.endsWith("/translation.json") -> {
+                    synchronized(this) { calls++ }
+                    Thread.sleep(200)
+                    """{"result":{"text":"完整译文"}}"""
+                }
+                else -> error("Unexpected test path: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body(body.toResponseBody()).build()
+        }.build(), WebSession.parse("auth_token=synthetic; ct0=synthetic"), "123", null)
+        val post = Post("123", ProviderId("x-web"), Author("u", "user", "User"), "hello", Instant.EPOCH,
+            emptyList(), "https://x.com/user/status/123")
+        client.use { web ->
+            val results = coroutineScope {
+                val first = async(Dispatchers.Default) { web.translate(post, "zh") }
+                val second = async(Dispatchers.Default) { web.translate(post, "zh") }
+                awaitAll(first, second)
+            }
+            assertEquals(2, results.size)
+            assertEquals("完整译文", results.first().text)
+            assertEquals(1, calls)
+        }
+    }
+
+    private class RecordingStore(initial: List<ProtocolSnapshot>) : ProtocolSnapshotStore {
+        var cleared = false
+        val saved = mutableListOf<ProtocolSnapshot>()
+        private var entries = initial
+        override fun load(): List<ProtocolSnapshot> = entries
+        override fun save(snapshots: List<ProtocolSnapshot>) { saved.clear(); saved += snapshots; entries = snapshots }
+        override fun clear() { cleared = true; entries = emptyList() }
     }
 
     private class EngagementScenario(private vararg val statuses: Int, private val operator: String = "FavoriteTweet",

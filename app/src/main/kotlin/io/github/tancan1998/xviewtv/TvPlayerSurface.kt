@@ -30,17 +30,18 @@ import kotlinx.coroutines.delay
 /**
  * One focus owner and one inactivity timer for every TV playback control. The compact toolbar floats
  * over the video, hides with the controls and wakes again as soon as focus enters the top row.
+ * Progress polling only runs while the overlay is visible, so hidden playback never recomposes.
  */
 @Composable
-internal fun TvPlayerSurface(player: Player, title: String, position: Long, duration: Long,
+internal fun TvPlayerSurface(player: Player, title: String,
     rewind: Int, forward: Int, back: () -> Unit, previous: (() -> Unit)?, next: (() -> Unit)?,
     qualities: @Composable () -> Unit, surface: @Composable () -> Unit,
     likeLabel: String = "", likeEnabled: Boolean = false, onToggleLike: (() -> Unit)? = null,
-    buffered: Long = 0L,
     endBehavior: EndBehavior = EndBehavior.AUTO_NEXT, onEndBehavior: (EndBehavior) -> Unit = {},
     speed: Float = 1f, onSpeed: (Float) -> Unit = {},
     countdown: Int = 0, nextAuthor: String? = null, onPlayNow: (() -> Unit)? = null, onCancelCountdown: (() -> Unit)? = null,
-    description: @Composable () -> Unit = {}) {
+    description: @Composable () -> Unit = {},
+    buffering: Boolean = false) {
     val ui = rememberStrings()
     val focusManager = LocalFocusManager.current
     var visible by remember { mutableStateOf(false) }
@@ -54,6 +55,10 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
     var seekOffset by remember { mutableIntStateOf(0) }
     var seekSerial by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(player.playWhenReady) }
+    // Progress state is only polled while the control overlay is visible.
+    var position by remember { mutableLongStateOf(0) }
+    var duration by remember { mutableLongStateOf(0) }
+    var buffered by remember { mutableLongStateOf(0) }
     val progressFocus = remember { FocusRequester() }
     val externalFocus = remember { FocusRequester() }
     val hiddenFocus = remember { FocusRequester() }
@@ -85,6 +90,15 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
     }
     LaunchedEffect(noticeSerial) { if (stateNotice.isNotEmpty()) { delay(1200); stateNotice = "" } }
     LaunchedEffect(seekSerial) { if (seekTarget != null) { delay(1100); seekTarget = null } }
+    LaunchedEffect(player, visible) {
+        if (!visible) return@LaunchedEffect
+        while (true) {
+            position = player.currentPosition
+            duration = player.duration.coerceAtLeast(0)
+            buffered = player.bufferedPosition.coerceAtLeast(0)
+            delay(500)
+        }
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) { playing = value }
@@ -255,6 +269,12 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                     }
                 }
             }
+            if (buffering) {
+                Row(Modifier.align(Alignment.Center).background(XViewColors.scrim.copy(alpha = .72f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LoadingIndicator(label = ui(UiR.string.buffering))
+                }
+            }
             // Keep the hidden focus target tiny: no full-frame GPU layer over the SurfaceView.
             if (!visible) Box(Modifier.size(1.dp).focusRequester(hiddenFocus).focusable())
             val hiddenNotice = when {
@@ -263,7 +283,7 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                 !playing -> ui(UiR.string.pause_video)
                 else -> ""
             }
-            if (!visible && hiddenNotice.isNotEmpty()) Text(
+            if (!visible && !buffering && hiddenNotice.isNotEmpty()) Text(
                 hiddenNotice,
                 Modifier.align(Alignment.Center).background(XViewColors.scrim.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(18.dp),
                 color = XViewColors.primary, style = XViewTypography.sectionTitle)

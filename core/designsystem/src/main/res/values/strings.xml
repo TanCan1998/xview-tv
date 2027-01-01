@@ -219,4 +219,7 @@
     <string name="filter_authors_hint">Filter creators</string>
     <string name="filter_clear">Clear</string>
     <string name="no_filtered_authors">No creators match this filter.</string>
+
+    <string name="buffering">Buffering…</string>
+    <string name="following_count">%1$d of %2$d creators</string>
 </resources>
