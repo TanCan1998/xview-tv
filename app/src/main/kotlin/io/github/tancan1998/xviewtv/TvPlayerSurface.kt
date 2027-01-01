@@ -196,22 +196,23 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                         XViewColors.scrim.copy(alpha = .45f), XViewColors.scrim.copy(alpha = .88f))))
                     .padding(horizontal = 28.dp, vertical = 16.dp).focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(title, style = MaterialTheme.typography.labelMedium, color = XViewColors.text)
+                    // Title/queue label sits 10dp above the post description block.
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(title, style = XViewTypography.meta, color = XViewColors.textSecondary)
                         description()
                     }
                     if (countdown > 0 && nextAuthor != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(ui(UiR.string.auto_next_notice, countdown, nextAuthor), color = XViewColors.text)
+                            Text(ui(UiR.string.auto_next_notice, countdown, nextAuthor), color = XViewColors.text, style = XViewTypography.body)
                             onPlayNow?.let { play -> TvControl(ui(UiR.string.play_now), compact = true, click = play) }
                             onCancelCountdown?.let { cancel -> TvControl(ui(UiR.string.cancel), compact = true, click = cancel) }
                         }
                     }
-                    Text(ui(if (playing) UiR.string.play_video else UiR.string.pause_video), color = XViewColors.primary)
+                    Text(ui(if (playing) UiR.string.play_video else UiR.string.pause_video), color = XViewColors.primary, style = XViewTypography.chip)
                     val preview = seekTarget
                     if (preview != null) {
                         Text(ui(UiR.string.tv_seek_preview, signedSeconds(seekOffset), tvTime(preview)),
-                            color = XViewColors.success, style = MaterialTheme.typography.labelMedium)
+                            color = XViewColors.success, style = XViewTypography.meta)
                     }
                     XButton(onClick = { togglePlayback() },
                         modifier = Modifier.fillMaxWidth().focusRequester(progressFocus)
@@ -232,7 +233,8 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                             focusedContainerColor = XViewColors.surface, focusedContentColor = XViewColors.text),
                         scale = ButtonDefaults.scale(focusedScale = 1f)) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(ui(UiR.string.playback_status, tvTime(preview ?: position), tvTime(duration)))
+                            Text(ui(UiR.string.playback_status, tvTime(preview ?: position), tvTime(duration)),
+                                style = XViewTypography.meta, color = XViewColors.text)
                             Box(Modifier.fillMaxWidth().height(6.dp).background(XViewColors.outline, RoundedCornerShape(3.dp))) {
                                 if (duration > 0 && buffered > 0) {
                                     Box(Modifier.fillMaxWidth((buffered.toFloat() / duration).coerceIn(0f, 1f))
@@ -264,7 +266,7 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
             if (!visible && hiddenNotice.isNotEmpty()) Text(
                 hiddenNotice,
                 Modifier.align(Alignment.Center).background(XViewColors.scrim.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(18.dp),
-                color = XViewColors.primary, style = MaterialTheme.typography.titleLarge)
+                color = XViewColors.primary, style = XViewTypography.sectionTitle)
         }
     }
 }
@@ -281,7 +283,7 @@ internal fun TvControl(label: String, modifier: Modifier = Modifier, enabled: Bo
             focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background),
         scale = ButtonDefaults.scale(focusedScale = 1.04f)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label)
+            Text(label, style = XViewTypography.chip, maxLines = 1)
             detail?.invoke()
         }
     }

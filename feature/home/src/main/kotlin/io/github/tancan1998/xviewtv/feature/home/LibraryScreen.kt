@@ -80,6 +80,9 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
             }
         }
     }
+    // Account-scoped page caches: switching pages inside the refresh interval does not refetch.
+    val feedCache = remember(accountKey) { FeedCache<FeedSnapshot>() }
+    val authorCache = remember(accountKey) { FeedCache<AuthorSnapshot>() }
     var openedAuthor by remember(accountKey) { mutableStateOf<Author?>(null) }
     val actions = PlayerActions(
         likeStates = likeOverrides,
@@ -137,41 +140,53 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
             }
         }
         val submit = { submitQuery(draft); Unit }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BasicTextField(value = draft, onValueChange = { if (it.length <= 500 && it.none(Char::isISOControl)) draft = it },
-                    singleLine = true, textStyle = TextStyle(color = XViewColors.text), cursorBrush = SolidColor(Accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    modifier = Modifier.weight(1f).height(40.dp).focusRequester(searchFieldFocus)
-                        .onFocusChanged { fieldFocused = it.isFocused }.clip(shape).background(Panel)
-                        .border(if (fieldFocused) 2.dp else 1.dp, if (fieldFocused) Accent else Muted, shape)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    decorationBox = { inner -> Box { if (draft.isEmpty()) Text(ui(UiR.string.search_hint), color = Muted); inner() } })
-                XButton(onClick = submit, enabled = draft.isNotBlank(), modifier = Modifier.focusRequester(searchActionFocus),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) { Text(ui(UiR.string.search)) }
-            }
-            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SearchToggle(ui(UiR.string.search_sort_latest), searchSort == SearchSort.LATEST) { searchSortName = SearchSort.LATEST.name }
-                SearchToggle(ui(UiR.string.search_sort_top), searchSort == SearchSort.TOP) { searchSortName = SearchSort.TOP.name }
+        Column {
+            // Search field and sort toggle stay one tight group (10dp apart).
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BasicTextField(value = draft, onValueChange = { if (it.length <= 500 && it.none(Char::isISOControl)) draft = it },
+                        singleLine = true, textStyle = XViewTypography.input.copy(color = XViewColors.text), cursorBrush = SolidColor(Accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        modifier = Modifier.weight(1f).height(46.dp).focusRequester(searchFieldFocus)
+                            .onFocusChanged { fieldFocused = it.isFocused }.clip(shape).background(Panel)
+                            .border(if (fieldFocused) 2.dp else 1.dp, if (fieldFocused) Accent else XViewColors.outline, shape)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        decorationBox = { inner -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                            if (draft.isEmpty()) Text(ui(UiR.string.search_hint), style = XViewTypography.body, color = Muted); inner()
+                        } })
+                    XButton(onClick = submit, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 46.dp).focusRequester(searchActionFocus),
+                        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                        Text(ui(UiR.string.search), style = XViewTypography.chip)
+                    }
+                }
+                Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SearchToggle(ui(UiR.string.search_sort_latest), searchSort == SearchSort.LATEST) { searchSortName = SearchSort.LATEST.name }
+                    SearchToggle(ui(UiR.string.search_sort_top), searchSort == SearchSort.TOP) { searchSortName = SearchSort.TOP.name }
+                }
             }
             if (searchHistory.isNotEmpty()) {
+                // History sits 14dp below the search group as supporting content.
+                Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ui(UiR.string.search_history_title), style = MaterialTheme.typography.labelSmall, color = Muted)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ui(UiR.string.search_history_title), style = XViewTypography.hint, color = Muted)
                     searchHistory.forEach { entry ->
                         XButton(onClick = { submitQuery(entry) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.colors(containerColor = Panel, contentColor = Muted,
+                            shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.colors(containerColor = Panel, contentColor = XViewColors.textSecondary,
                                 focusedContainerColor = Accent, focusedContentColor = Canvas)) {
-                            Text(entry, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(entry, style = XViewTypography.chip, maxLines = 1, softWrap = false)
                         }
                     }
                     XButton(onClick = {
                         searchHistory = emptyList()
                         searchHistoryPrefs.edit().remove("entries").apply()
-                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text(ui(UiR.string.search_history_clear), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }, shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text(ui(UiR.string.search_history_clear), style = XViewTypography.chip, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -179,29 +194,40 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
     }
     val navigation: @Composable () -> Unit = {
         val navButtons: @Composable () -> Unit = {
-            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Horizontally scrollable so long labels never squeeze or wrap into a narrow pill.
+            // Phone reserves the top-right corner for the settings gear button.
+            Row(Modifier.fillMaxWidth().padding(end = if (tv) 0.dp else 52.dp)
+                .horizontalScroll(rememberScrollState()).focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 LibraryPage.entries.forEach { destination ->
-                    XButton(onClick = { page = destination }, modifier = Modifier.focusRequester(navFocus.getValue(destination))
-                        .onFocusChanged { if (it.isFocused) focusedNav = destination else if (focusedNav == destination) focusedNav = null },
-                        contentPadding = PaddingValues(horizontal = if (tv && page == LibraryPage.SEARCH) 10.dp else 16.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.colors(containerColor = if (page == destination) Accent.copy(alpha = .18f) else Panel,
-                            contentColor = if (page == destination) Accent else Muted,
+                    val selected = page == destination
+                    XButton(onClick = { page = destination },
+                        modifier = Modifier.focusRequester(navFocus.getValue(destination))
+                            .onFocusChanged { if (it.isFocused) focusedNav = destination else if (focusedNav == destination) focusedNav = null }
+                            .heightIn(min = 42.dp)
+                            .border(1.dp, if (selected) Accent.copy(alpha = .55f) else XViewColors.outline, XViewShapes.pill),
+                        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                        // Phone keeps a narrower chip so all four tabs stay reachable beside the gear icon.
+                        contentPadding = PaddingValues(horizontal = if (tv && page == LibraryPage.SEARCH) 14.dp else if (tv) 20.dp else 14.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.colors(containerColor = if (selected) Accent.copy(alpha = .22f) else Panel,
+                            contentColor = if (selected) XViewColors.text else XViewColors.textSecondary,
                             focusedContainerColor = Accent, focusedContentColor = Canvas)) {
                         Text(ui(when(destination) {
                             LibraryPage.HOME -> UiR.string.videos
                             LibraryPage.SEARCH -> UiR.string.search
                             LibraryPage.LIKES -> UiR.string.my_likes
                             LibraryPage.FOLLOWING -> UiR.string.following_list
-                        }))
+                        }), style = XViewTypography.navLabel, maxLines = 1, softWrap = false)
                     }
                 }
             }
         }
-        if (tv && page == LibraryPage.SEARCH) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        if (tv && page == LibraryPage.SEARCH) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             navButtons()
             Box(Modifier.weight(1f)) { search() }
-        } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             navButtons()
             if (page == LibraryPage.SEARCH) search()
         }
@@ -223,13 +249,14 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
                     XButton(onClick = { openedAuthor = null }) { Text(ui(UiR.string.back_following)) }
                 }, image = image, media = playerMedia, actions = actions,
                 likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
-                notice = likeNotice)
+                notice = likeNotice, cache = feedCache, cacheKey = "author:${opened.id}")
         }
         return
     }
     stateHolder.SaveableStateProvider(page.name) {
     when {
-        page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, playerMedia)
+        page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, playerMedia,
+            cache = authorCache, feedCache = feedCache, cacheKey = "following")
         page == LibraryPage.SEARCH && submitted.isEmpty() -> LibraryFrame(title, navigation) { Text(ui(UiR.string.search_intro), color = Muted) }
         else -> {
             val repository = remember(home, library, page, submitted, searchSort) {
@@ -245,11 +272,17 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
                 }
             }
             key(repository) {
+                val pageCacheKey = when (page) {
+                    LibraryPage.HOME -> "home"
+                    LibraryPage.SEARCH -> "search:$submitted:$searchSortName"
+                    LibraryPage.LIKES -> "likes"
+                    else -> page.name
+                }
                 HomeScreen(repository, translator, language, onMediaVisibility,
                     title = title, header = navigation, initialFocus = if (page == LibraryPage.SEARCH && submitted.isNotEmpty()) searchActionFocus else navFocus.getValue(page),
                     image = image, media = playerMedia, actions = actions,
                     likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
-                    notice = likeNotice)
+                    notice = likeNotice, cache = feedCache, cacheKey = pageCacheKey)
             }
         }
     }
@@ -258,48 +291,64 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
 
 @Composable
 private fun SearchToggle(label: String, selected: Boolean, onClick: () -> Unit) {
-    XButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    val tv = isTelevision()
+    XButton(onClick = onClick,
+        modifier = Modifier.heightIn(min = if (tv) 40.dp else 38.dp)
+            .border(1.dp, if (selected) Accent.copy(alpha = .55f) else XViewColors.outline, XViewShapes.pill),
+        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) Accent.copy(alpha = .22f) else Panel,
-            contentColor = if (selected) Accent else Muted,
+            contentColor = if (selected) XViewColors.text else XViewColors.textSecondary,
             focusedContainerColor = Accent, focusedContentColor = Canvas)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text(label, style = XViewTypography.chip, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 private fun LibraryFrame(title: String, navigation: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val ui = rememberStrings()
-    Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(end = 96.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(ui(UiR.string.app_title), style = MaterialTheme.typography.titleLarge, color = XViewColors.text)
-            Text(title, style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    val tv = isTelevision()
+    Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal = if (tv) 36.dp else 16.dp, vertical = 14.dp)) {
+        // Brand and navigation form one group; page content sits 16dp below it.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(end = 96.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(ui(UiR.string.app_title), style = XViewTypography.screenBrand, color = XViewColors.text)
+                Text(title, style = XViewTypography.hint, color = Muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+            navigation()
         }
-        navigation()
-        content()
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
     }
 }
 
 @Composable
 private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, language: String,
     onMediaVisibility: (Boolean) -> Unit, navigation: @Composable () -> Unit,
-    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit) {
+    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
+    cache: FeedCache<AuthorSnapshot>? = null, feedCache: FeedCache<FeedSnapshot>? = null, cacheKey: String? = null) {
     val ui = rememberStrings()
-    var authors by remember(library) { mutableStateOf<List<Author>>(emptyList()) }
-    var cursor by remember(library) { mutableStateOf<String?>(null) }
-    var hasMore by remember(library) { mutableStateOf(true) }
-    val cursors = remember(library) { LinkedHashSet<String>() }
-    var loading by remember(library) { mutableStateOf(true) }
+    val restored = remember(library, cacheKey) { cacheKey?.let { cache?.get(it) } }
+    val restoredFresh = remember(restored) {
+        restored != null && FeedCachePolicy.isFresh(restored.fetchedAt, java.time.Instant.now())
+    }
+    var authors by remember(library) { mutableStateOf(restored?.value?.authors ?: emptyList()) }
+    var cursor by remember(library) { mutableStateOf(restored?.value?.cursor) }
+    var hasMore by remember(library) { mutableStateOf(restored?.value?.hasMore ?: true) }
+    val cursors = remember(library) { LinkedHashSet<String>().also { set -> restored?.value?.cursor?.let { set.add(it) } } }
+    var loading by remember(library) { mutableStateOf(restored == null) }
     var message by remember(library) { mutableStateOf("") }
-    var request by remember(library) { mutableIntStateOf(0) }
+    var request by remember(library) { mutableIntStateOf(if (restoredFresh) 0 else 1) }
     val tv = isTelevision()
     var selected by remember(library) { mutableStateOf<Author?>(null) }
     val list = rememberLazyGridState()
     LaunchedEffect(library, request) {
+        if (request == 0) return@LaunchedEffect
         if (!hasMore) return@LaunchedEffect
-        loading = true; message = ""
+        loading = authors.isEmpty(); message = ""
         try {
             val firstPage = cursor == null
             val page = library.following(TimelineRequest(limit = 50, cursor = cursor))
@@ -310,6 +359,7 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
             cursor?.let { cursors.add(it) }
             while (cursors.size > 32) cursors.remove(cursors.first())
             cursor = if (hasMore) next else null
+            if (cacheKey != null) cache?.put(cacheKey, AuthorSnapshot(authors, cursor, hasMore))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ContentFailure) { message = ui.failure(failure.userMessage) }
         catch (_: Exception) { message = ui(UiR.string.feed_error) }
@@ -328,11 +378,16 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         } }
         HomeScreen(repository, translator, language, onMediaVisibility,
             title = ui(UiR.string.author_videos, author.displayName), header = {
-                XButton(onClick = { selectedAuthorId = selected?.id; selected = null }) { Text(ui(UiR.string.back_following)) }
+                XButton(onClick = { selectedAuthorId = selected?.id; selected = null },
+                    shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
+                    Text(ui(UiR.string.back_following), style = XViewTypography.navLabel)
+                }
             }, image = image, media = { p, q, back, more, playerActions -> media(p, q, back, more, playerActions) },
-            actions = PlayerActions(), likeStates = emptyMap(), likePending = emptySet(), onToggleLike = {})
+            actions = PlayerActions(), likeStates = emptyMap(), likePending = emptySet(), onToggleLike = { },
+            cache = feedCache, cacheKey = "author:${author.id}")
     } else LibraryFrame(ui(UiR.string.following_list), navigation) {
-        Text(ui(UiR.string.following_intro), color = Muted)
+        Text(ui(UiR.string.following_intro), style = XViewTypography.body, color = XViewColors.textSecondary)
         var authorFilter by rememberSaveable { mutableStateOf("") }
         val filtered = remember(authors, authorFilter) {
             if (authorFilter.isBlank()) authors else authors.filter { matchesAuthor(it, authorFilter) }
@@ -340,35 +395,48 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BasicTextField(value = authorFilter,
                 onValueChange = { if (it.length <= 80 && it.none(Char::isISOControl)) authorFilter = it },
-                singleLine = true, textStyle = TextStyle(color = XViewColors.text), cursorBrush = SolidColor(Accent),
-                modifier = Modifier.weight(1f).height(38.dp).clip(XViewShapes.card).background(Panel)
-                    .border(1.dp, Muted, XViewShapes.card).padding(horizontal = 12.dp, vertical = 9.dp),
-                decorationBox = { inner -> Box { if (authorFilter.isEmpty()) Text(ui(UiR.string.filter_authors_hint), color = Muted); inner() } })
-            if (authorFilter.isNotEmpty()) XButton(onClick = { authorFilter = "" }) { Text(ui(UiR.string.filter_clear)) }
+                singleLine = true, textStyle = XViewTypography.input.copy(color = XViewColors.text), cursorBrush = SolidColor(Accent),
+                modifier = Modifier.weight(1f).height(46.dp).clip(XViewShapes.card).background(Panel)
+                    .border(1.dp, XViewColors.outline, XViewShapes.card).padding(horizontal = 16.dp, vertical = 12.dp),
+                decorationBox = { inner -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                    if (authorFilter.isEmpty()) Text(ui(UiR.string.filter_authors_hint), style = XViewTypography.body, color = Muted); inner()
+                } })
+            if (authorFilter.isNotEmpty()) XButton(onClick = { authorFilter = "" },
+                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(ui(UiR.string.filter_clear), style = XViewTypography.chip)
+            }
         }
         PullRefreshLayout(refreshing = loading && authors.isEmpty(),
             atTop = { !list.canScrollBackward },
             onRefresh = { if (!loading) { authors = emptyList(); cursor = null; cursors.clear(); hasMore = true; request++ } },
             modifier = Modifier.weight(1f)) {
-        LazyVerticalGrid(columns = GridCells.Adaptive(if (tv) 300.dp else 220.dp), state = list, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyVerticalGrid(columns = GridCells.Adaptive(if (tv) 300.dp else 165.dp), state = list, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 16.dp)) {
             items(filtered, key = { it.id }) { item ->
                 val creatorShape = XViewShapes.creator
+                // Identity (avatar + name/handle) → bio 10dp → action hint 12dp.
                 val creatorContent: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            image(item.avatarUrl, Modifier.size(44.dp).clip(creatorShape))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(ui(UiR.string.user_handle, item.username), color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            image(item.avatarUrl, Modifier.size(48.dp).clip(creatorShape))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = XViewTypography.authorName, color = XViewColors.text)
+                                Text(ui(UiR.string.user_handle, item.username), style = XViewTypography.meta, color = Muted,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         val description = item.description
                         if (!description.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
                             Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
+                                style = XViewTypography.bio, color = XViewColors.textSecondary)
                         }
-                        Text(ui(UiR.string.videos), style = MaterialTheme.typography.labelSmall, color = Accent)
+                        Spacer(Modifier.height(12.dp))
+                        Text(ui(UiR.string.videos), style = XViewTypography.chip, color = Accent)
                     }
                 }
                 val creatorFocus = remember(item.id) { FocusRequester() }
@@ -377,21 +445,25 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
                     shape = ButtonDefaults.shape(shape = creatorShape),
                     colors = ButtonDefaults.colors(containerColor = Panel, contentColor = XViewColors.text,
                         focusedContainerColor = XViewColors.focused, focusedContentColor = XViewColors.text),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) { creatorContent() }
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)) { creatorContent() }
                 else Box(Modifier.fillMaxWidth().clip(creatorShape).background(Panel)
-                    .clickable { selected = item }.padding(horizontal = 14.dp, vertical = 12.dp)) { creatorContent() }
+                    .clickable { selected = item }.padding(horizontal = 18.dp, vertical = 16.dp)) { creatorContent() }
             }
             item(key = "following-pagination", span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         loading -> LoadingIndicator(label = ui(UiR.string.loading))
-                        message.isNotEmpty() -> XButton(onClick = { request++ }) { Text(ui(UiR.string.retry, message)) }
-                        hasMore -> XButton(onClick = { request++ }) { Text(ui(UiR.string.load_more)) }
-                        authors.isEmpty() -> Text(ui(UiR.string.no_following), color = Muted)
-                        filtered.isEmpty() -> Text(ui(UiR.string.no_filtered_authors), color = Muted)
-                        else -> Text(ui(UiR.string.feed_end), color = Muted)
+                        message.isNotEmpty() -> XButton(onClick = { request++ }) {
+                            Text(ui(UiR.string.retry, message), style = XViewTypography.chip)
+                        }
+                        hasMore -> XButton(onClick = { request++ }) { Text(ui(UiR.string.load_more), style = XViewTypography.chip) }
+                        authors.isEmpty() -> Text(ui(UiR.string.no_following), style = XViewTypography.body, color = Muted)
+                        filtered.isEmpty() -> Text(ui(UiR.string.no_filtered_authors), style = XViewTypography.body, color = Muted)
+                        else -> Text(ui(UiR.string.feed_end), style = XViewTypography.body, color = Muted)
                     }
-                    if (tv && !loading) XButton(onClick = { authors = emptyList(); cursor = null; cursors.clear(); hasMore = true; request++ }) { Text(ui(UiR.string.refresh)) }
+                    if (tv && !loading) XButton(onClick = { authors = emptyList(); cursor = null; cursors.clear(); hasMore = true; request++ }) {
+                        Text(ui(UiR.string.refresh), style = XViewTypography.chip)
+                    }
                 }
             }
         }

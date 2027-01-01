@@ -5,7 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,8 +29,8 @@ internal val Accent: Color @Composable get() = XViewColors.primary
 internal val Muted: Color @Composable get() = XViewColors.muted
 
 /**
- * Video card: 16:9 cover, author header, two-line caption with translation switch and a compact
- * metadata row. Focus animates border, background and scale so the TV cursor stays readable.
+ * Video card built from three proximity groups: identity (avatar, name, time), content
+ * (two-line caption/translation) and engagement (like, views, reposts).
  */
 @Composable
 internal fun MediaPostCard(post: Post, translator: PostTranslator, language: String, visible: Boolean,
@@ -68,58 +68,66 @@ internal fun MediaPostCard(post: Post, translator: PostTranslator, language: Str
                 Box(Modifier.fillMaxWidth().height(66.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(XViewColors.transparent, XViewColors.scrim.copy(alpha = .7f)))))
                 val video = post.media.any { it is Video || it is AnimatedGif }
-                Row(Modifier.align(Alignment.BottomStart).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.align(Alignment.BottomStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Badge(ui(if (video) UiR.string.video_badge else UiR.string.photo_badge))
                     if (post.media.size > 1) Badge(ui(UiR.string.item_count, post.media.size))
                 }
                 if (video) {
                     MediaFormat.duration(post.media.filterIsInstance<Video>().firstOrNull()?.durationMs)?.let { text ->
-                        Text(text, modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                        Text(text, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                             .background(XViewColors.scrim.copy(alpha = .62f), XViewShapes.small)
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = XViewColors.text)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = XViewTypography.meta, color = XViewColors.text)
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    image(post.author.avatarUrl, Modifier.size(24.dp).clip(RoundedCornerShape(50)).background(XViewColors.placeholder))
-                    Column(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                // Group 1 — identity: avatar + (name over relative time, 2dp apart) + translation switch.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    image(post.author.avatarUrl, Modifier.size(32.dp).clip(CircleShape).background(XViewColors.placeholder))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelLarge, color = XViewColors.text)
+                            style = XViewTypography.authorName, color = XViewColors.text)
                         val age = relativeLabel(ui, post)
-                        if (age.isNotEmpty()) Text(age, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                        if (age.isNotEmpty()) Text(age, maxLines = 1, style = XViewTypography.meta, color = XViewColors.muted)
                     }
                     if (translation != null) {
                         val badge = ui(if (showOriginal) UiR.string.original_badge else UiR.string.translated)
                         if (tv) {
-                            Text(badge, style = MaterialTheme.typography.labelSmall, color = Accent)
+                            Text(badge, style = XViewTypography.meta, color = Accent)
                         } else {
                             // Phone only: inline switch, nested touch target never opens the player.
                             XButton(onClick = { showOriginal = !showOriginal },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 colors = ButtonDefaults.colors(containerColor = XViewColors.transparent, contentColor = Accent,
                                     focusedContainerColor = XViewColors.focused, focusedContentColor = Accent)) {
-                                Text(badge, style = MaterialTheme.typography.labelSmall)
+                                Text(badge, style = XViewTypography.meta)
                             }
                         }
                     }
                 }
+                // Group 2 — content: regular reading text in the secondary tier.
+                Spacer(Modifier.height(10.dp))
                 val caption = if (showOriginal) post.text else translation?.text ?: post.text
                 Text(caption.ifBlank { ui(UiR.string.view_media) }, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = XViewColors.muted)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    style = XViewTypography.body, color = XViewColors.textSecondary)
+                // Group 3 — engagement: quieter metadata row separated by a faint hairline.
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(XViewColors.outline.copy(alpha = .5f)))
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (tv || onToggleLike == null) {
                         MetaText(likeSummary(likeState), if (likeState.liked) XViewColors.like else XViewColors.muted)
                     } else {
                         XButton(onClick = { onToggleLike() }, enabled = !likePending,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             colors = ButtonDefaults.colors(containerColor = XViewColors.transparent,
                                 contentColor = if (likeState.liked) XViewColors.like else XViewColors.muted,
                                 focusedContainerColor = XViewColors.focused, focusedContentColor = XViewColors.like,
                                 disabledContainerColor = XViewColors.transparent, disabledContentColor = XViewColors.outline)) {
-                            Text(likeSummary(likeState), style = MaterialTheme.typography.labelSmall)
+                            Text(likeSummary(likeState), style = XViewTypography.meta)
                         }
                     }
                     MediaFormat.compactCount(post.viewCount)?.let { MetaText("▷ $it") }
@@ -132,7 +140,7 @@ internal fun MediaPostCard(post: Post, translator: PostTranslator, language: Str
 
 @Composable
 private fun MetaText(text: String, color: Color = XViewColors.muted) {
-    Text(text, maxLines = 1, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = color)
+    Text(text, maxLines = 1, style = XViewTypography.meta, color = color)
 }
 
 @Composable
@@ -150,6 +158,6 @@ fun likeSummary(state: LikeState): String =
 
 @Composable
 private fun Badge(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier.background(XViewColors.scrim.copy(alpha = .52f), XViewShapes.small).padding(horizontal = 7.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelSmall, color = XViewColors.text)
+    Text(text, modifier = modifier.background(XViewColors.scrim.copy(alpha = .52f), XViewShapes.small).padding(horizontal = 8.dp, vertical = 4.dp),
+        style = XViewTypography.meta, color = XViewColors.text)
 }

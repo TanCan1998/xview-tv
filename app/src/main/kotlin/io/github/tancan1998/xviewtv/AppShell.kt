@@ -2,6 +2,7 @@ package io.github.tancan1998.xviewtv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -169,68 +170,98 @@ internal fun AppShell(
                     }
                 }, saveMessage = message)
                 Destination.SETTINGS -> DetailPage(ui(UiR.string.settings), ui(UiR.string.settings_subtitle)) {
-                    XButton(onClick = { go(Destination.ACCOUNTS) }, modifier = Modifier.focusRequester(pageFocus)) { Text(ui(UiR.string.account_link, account?.let { "@${it.username}" } ?: ui(UiR.string.not_signed))) }
-                    XButton(onClick = { go(Destination.PROXY) }) { Text(ui(UiR.string.network_link, ui(when (proxy.mode) { io.github.tancan1998.xviewtv.core.network.ProxyMode.DIRECT -> UiR.string.direct; io.github.tancan1998.xviewtv.core.network.ProxyMode.HTTP -> UiR.string.http_proxy; io.github.tancan1998.xviewtv.core.network.ProxyMode.SOCKS5 -> UiR.string.socks_proxy }))) }
-                    SettingsSection(ui(UiR.string.language)) {
-                        val languages = context.resources.getStringArray(UiR.array.supported_language_tags).toList()
-                        val labels = context.resources.getStringArray(UiR.array.supported_language_labels)
-                        ChoiceRow(languages, language, label = { labels[languages.indexOf(it)] }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.saveLanguage(value) }) language = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        // Quick entries stay 10dp apart and 20dp from the first settings card below.
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            XButton(onClick = { go(Destination.ACCOUNTS) },
+                                modifier = Modifier.focusRequester(pageFocus).heightIn(min = 46.dp),
+                                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                                Text(ui(UiR.string.account_link, account?.let { "@${it.username}" } ?: ui(UiR.string.not_signed)),
+                                    style = XViewTypography.navLabel)
+                            }
+                            XButton(onClick = { go(Destination.PROXY) },
+                                modifier = Modifier.heightIn(min = 46.dp),
+                                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                                Text(ui(UiR.string.network_link, ui(when (proxy.mode) { io.github.tancan1998.xviewtv.core.network.ProxyMode.DIRECT -> UiR.string.direct; io.github.tancan1998.xviewtv.core.network.ProxyMode.HTTP -> UiR.string.http_proxy; io.github.tancan1998.xviewtv.core.network.ProxyMode.SOCKS5 -> UiR.string.socks_proxy })),
+                                    style = XViewTypography.navLabel)
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            SettingsSection(ui(UiR.string.language)) {
+                                val languages = context.resources.getStringArray(UiR.array.supported_language_tags).toList()
+                                val labels = context.resources.getStringArray(UiR.array.supported_language_labels)
+                                ChoiceRow(languages, language, label = { labels[languages.indexOf(it)] }) { value -> scope.launch {
+                                    if (withContext(Dispatchers.IO) { preferences.saveLanguage(value) }) language = value
+                                    else message = ui(UiR.string.save_failed)
+                                } }
+                            }
+                            SettingsSection(ui(UiR.string.playback)) {
+                                SettingGroup(ui(UiR.string.seek_back)) {
+                                    ChoiceRow(PlaybackPolicy.seekChoices, seekBack,
+                                        label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
+                                        if (withContext(Dispatchers.IO) { preferences.saveSeek(value, seekForward) }) seekBack = value
+                                        else message = ui(UiR.string.save_failed)
+                                    } }
+                                }
+                                SettingGroup(ui(UiR.string.seek_forward)) {
+                                    ChoiceRow(PlaybackPolicy.seekChoices, seekForward,
+                                        label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
+                                        if (withContext(Dispatchers.IO) { preferences.saveSeek(seekBack, value) }) seekForward = value
+                                        else message = ui(UiR.string.save_failed)
+                                    } }
+                                }
+                                SettingGroup(ui(UiR.string.end_behavior)) {
+                                    ChoiceRow(EndBehavior.entries.toList(), endBehavior, label = { value -> ui(when (value) {
+                                        EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
+                                        EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
+                                        EndBehavior.STOP -> UiR.string.end_behavior_stop
+                                    }) }) { value -> scope.launch {
+                                        if (withContext(Dispatchers.IO) { preferences.saveEndBehavior(value) }) endBehavior = value
+                                        else message = ui(UiR.string.save_failed)
+                                    } }
+                                }
+                                SettingGroup(ui(UiR.string.default_speed)) {
+                                    ChoiceRow(PlaybackPolicy.speeds, playbackSpeed, label = { speedText(it) }) { value -> scope.launch {
+                                        if (withContext(Dispatchers.IO) { preferences.savePlaybackSpeed(value) }) playbackSpeed = value
+                                        else message = ui(UiR.string.save_failed)
+                                    } }
+                                }
+                                SettingGroup(ui(UiR.string.default_quality)) {
+                                    ChoiceRow(QualityPreference.entries.toList(), qualityPreference, label = { value -> ui(when (value) {
+                                        QualityPreference.AUTO -> UiR.string.quality_auto
+                                        QualityPreference.HIGHEST -> UiR.string.quality_highest
+                                        QualityPreference.DATA_SAVER -> UiR.string.quality_data_saver
+                                    }) }) { value -> scope.launch {
+                                        if (withContext(Dispatchers.IO) { preferences.saveQualityPreference(value) }) qualityPreference = value
+                                        else message = ui(UiR.string.save_failed)
+                                    } }
+                                }
+                                SettingGroup(ui(UiR.string.hardware)) {
+                                    Text(ui(UiR.string.hold_hint), style = XViewTypography.hint, color = XViewColors.muted)
+                                }
+                            }
+                        }
+                        Text(ui(UiR.string.about), style = XViewTypography.hint, color = XViewColors.muted)
+                        if (message.isNotEmpty()) Text(message, style = XViewTypography.body, color = MaterialTheme.colorScheme.primary)
+                        XButton(onClick = back,
+                            shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
+                            Text(ui(UiR.string.back_home), style = XViewTypography.navLabel)
+                        }
                     }
-                    SettingsSection(ui(UiR.string.playback)) {
-                        Text(ui(UiR.string.seek_back))
-                        ChoiceRow(io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekChoices, seekBack,
-                            label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.saveSeek(value, seekForward) }) seekBack = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
-                        Text(ui(UiR.string.seek_forward))
-                        ChoiceRow(io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekChoices, seekForward,
-                            label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.saveSeek(seekBack, value) }) seekForward = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
-                        Text(ui(UiR.string.end_behavior))
-                        ChoiceRow(EndBehavior.entries.toList(), endBehavior, label = { value -> ui(when (value) {
-                            EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
-                            EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
-                            EndBehavior.STOP -> UiR.string.end_behavior_stop
-                        }) }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.saveEndBehavior(value) }) endBehavior = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
-                        Text(ui(UiR.string.default_speed))
-                        ChoiceRow(PlaybackPolicy.speeds, playbackSpeed, label = { speedText(it) }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.savePlaybackSpeed(value) }) playbackSpeed = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
-                        Text(ui(UiR.string.default_quality))
-                        ChoiceRow(QualityPreference.entries.toList(), qualityPreference, label = { value -> ui(when (value) {
-                            QualityPreference.AUTO -> UiR.string.quality_auto
-                            QualityPreference.HIGHEST -> UiR.string.quality_highest
-                            QualityPreference.DATA_SAVER -> UiR.string.quality_data_saver
-                        }) }) { value -> scope.launch {
-                            if (withContext(Dispatchers.IO) { preferences.saveQualityPreference(value) }) qualityPreference = value
-                            else message = ui(UiR.string.save_failed)
-                        } }
-                        Text(ui(UiR.string.hardware), color = MaterialTheme.colorScheme.primary)
-                        Text(ui(UiR.string.hold_hint), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(ui(UiR.string.about), style = MaterialTheme.typography.bodySmall)
-                    if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
-                    XButton(onClick = back) { Text(ui(UiR.string.back_home)) }
                 }
             }
         }
         if (destination == Destination.HOME && !mediaOverlay.value && (settingsVisible || !tv)) {
             val settingsLabel = ui(UiR.string.settings)
             XButton(onClick = { go(Destination.SETTINGS) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(if (tv) 24.dp else 14.dp).focusRequester(settingsFocus)
+                modifier = Modifier.align(Alignment.TopEnd).padding(if (tv) 24.dp else 10.dp).focusRequester(settingsFocus)
                     .semantics { contentDescription = settingsLabel },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("\u2699", style = MaterialTheme.typography.titleLarge)
+                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                Text("\u2699", style = XViewTypography.screenBrand)
             }
         }
     }
@@ -244,9 +275,9 @@ internal fun DetailPage(title: String, subtitle: String, content: @Composable Co
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()
             .padding(horizontal = if (compact) 20.dp else 48.dp, vertical = if (tv) 36.dp else 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineLarge)
-                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(title, style = XViewTypography.pageTitle, color = XViewColors.text)
+                Text(subtitle, style = XViewTypography.body, color = XViewColors.textSecondary)
                 content()
             }
         }
@@ -255,9 +286,19 @@ internal fun DetailPage(title: String, subtitle: String, content: @Composable Co
 
 @Composable
 private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(XViewShapes.section).background(MaterialTheme.colorScheme.surface).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    Column(Modifier.fillMaxWidth().clip(XViewShapes.section).background(MaterialTheme.colorScheme.surface).padding(24.dp)) {
+        Text(title, style = XViewTypography.sectionTitle, color = XViewColors.text)
+        Spacer(Modifier.height(12.dp))
+        // Adjacent setting groups inside one card stay 20dp apart.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) { content() }
+    }
+}
+
+/** One setting: its label hugs the option row below at 8dp. */
+@Composable
+private fun SettingGroup(label: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = XViewTypography.authorName, color = XViewColors.textSecondary)
         content()
     }
 }
@@ -270,12 +311,19 @@ internal fun speedText(value: Float): String =
 @Composable
 private fun <T> ChoiceRow(items: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
     val ui = rememberStrings()
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { item ->
-            XButton(onClick = { choose(item) }, colors = ButtonDefaults.colors(
-                containerColor = if (item == selected) MaterialTheme.colorScheme.primary.copy(alpha = .2f) else MaterialTheme.colorScheme.background,
-                contentColor = if (item == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)) {
-                Text(if (item == selected) ui(UiR.string.selected_option, label(item)) else label(item))
+            val active = item == selected
+            XButton(onClick = { choose(item) },
+                modifier = Modifier.heightIn(min = 38.dp)
+                    .border(1.dp, if (active) XViewColors.primary.copy(alpha = .55f) else XViewColors.outline, XViewShapes.pill),
+                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                colors = ButtonDefaults.colors(
+                    containerColor = if (active) MaterialTheme.colorScheme.primary.copy(alpha = .2f) else MaterialTheme.colorScheme.background,
+                    contentColor = if (active) MaterialTheme.colorScheme.primary else XViewColors.textSecondary,
+                    focusedContainerColor = MaterialTheme.colorScheme.primary, focusedContentColor = MaterialTheme.colorScheme.background)) {
+                Text(if (active) ui(UiR.string.selected_option, label(item)) else label(item), style = XViewTypography.chip)
             }
         }
     }

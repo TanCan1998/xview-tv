@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -405,7 +406,7 @@ private fun OpenSourcePlayer(
         }
     }
     val qualityOptions: @Composable () -> Unit = {
-            Text(ui(UiR.string.quality), style = MaterialTheme.typography.labelMedium)
+            Text(ui(UiR.string.quality), style = XViewTypography.hint, color = XViewColors.muted)
             hls?.let { source ->
                 val label = if (quality == -1) ui(UiR.string.selected_option, ui(UiR.string.auto_quality)) else ui(UiR.string.auto_quality)
                 if (tv) TvControl(label, click = { changeQuality(source, -1) })
@@ -421,7 +422,7 @@ private fun OpenSourcePlayer(
     val retryOrError: @Composable () -> Unit = {
         if (error.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.background(XViewColors.scrim.copy(alpha = .78f), XViewShapes.medium).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(ui(UiR.string.player_error, error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            Text(ui(UiR.string.player_error, error), color = MaterialTheme.colorScheme.error, style = XViewTypography.hint)
             val retry: () -> Unit = {
                 val source = sourceFor(quality)
                 if (source != null) applySource(source, quality, position, keepPlaying = true)
@@ -451,12 +452,12 @@ private fun OpenSourcePlayer(
         if (notice.isNotEmpty()) {
             Text(notice, modifier = Modifier.align(Alignment.TopCenter).padding(top = 76.dp)
                 .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 16.dp, vertical = 10.dp),
-                color = XViewColors.text, style = MaterialTheme.typography.titleMedium)
+                color = XViewColors.text, style = XViewTypography.sectionTitle)
         }
         if (resumeNotice.isNotEmpty()) {
             Text(resumeNotice, modifier = Modifier.align(Alignment.TopCenter).padding(top = 128.dp)
                 .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 14.dp, vertical = 8.dp),
-                color = XViewColors.success, style = MaterialTheme.typography.labelMedium)
+                color = XViewColors.success, style = XViewTypography.chip)
         }
         if (overlayVisible) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(120.dp)
@@ -469,17 +470,20 @@ private fun OpenSourcePlayer(
                 if (post != null) {
                     XButton(onClick = { onOpenAuthor?.invoke() }, enabled = onOpenAuthor != null,
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         colors = ButtonDefaults.colors(
                             containerColor = XViewColors.scrim.copy(alpha = .55f), contentColor = XViewColors.text,
                             disabledContainerColor = XViewColors.scrim.copy(alpha = .35f), disabledContentColor = XViewColors.muted,
                             focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
-                        avatar(post.author.avatarUrl, Modifier.size(26.dp).clip(RoundedCornerShape(50)))
+                        avatar(post.author.avatarUrl, Modifier.size(28.dp).clip(RoundedCornerShape(50)))
                         Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                        // Author name and queue position form one tight identity group (4dp apart).
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = XViewTypography.authorName, color = XViewColors.text)
                             if (queueLabel.isNotEmpty()) Text(queueLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                                style = XViewTypography.meta, color = XViewColors.muted)
                         }
                     }
                 } else Spacer(Modifier.weight(1f))
@@ -500,29 +504,33 @@ private fun OpenSourcePlayer(
             if (captionExpanded && post != null) {
                 PostCaption(post, translator, language, maxLines = 12,
                     modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 64.dp)
-                        .background(XViewColors.scrim.copy(alpha = .86f), XViewShapes.medium).padding(12.dp))
+                        .background(XViewColors.scrim.copy(alpha = .86f), XViewShapes.medium).padding(16.dp))
             }
             if (panel == PhonePanel.CONTROLS) {
+                // Each option group keeps its title 8dp above the row; groups sit 18dp apart.
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 110.dp)
-                    .background(XViewColors.scrim.copy(alpha = .9f), XViewShapes.medium).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(ui(UiR.string.quality), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (hls != null) OverlayChip(ui(UiR.string.auto_quality), active = quality == -1) { changeQuality(hls, -1) }
-                        mp4.forEachIndexed { i, variant ->
-                            OverlayChip(qualityLabel(ui, variant), active = quality == i) { changeQuality(variant, i) }
+                    .background(XViewColors.scrim.copy(alpha = .9f), XViewShapes.medium).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    PanelGroup(ui(UiR.string.quality)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (hls != null) OverlayChip(ui(UiR.string.auto_quality), active = quality == -1) { changeQuality(hls, -1) }
+                            mp4.forEachIndexed { i, variant ->
+                                OverlayChip(qualityLabel(ui, variant), active = quality == i) { changeQuality(variant, i) }
+                            }
                         }
                     }
-                    Text(ui(UiR.string.playback_speed_title), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PlaybackPolicy.speeds.forEach { value ->
-                            OverlayChip(speedText(value), active = kotlin.math.abs(speed - value) < 0.001f) { onSpeed(value) }
+                    PanelGroup(ui(UiR.string.playback_speed_title)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PlaybackPolicy.speeds.forEach { value ->
+                                OverlayChip(speedText(value), active = kotlin.math.abs(speed - value) < 0.001f) { onSpeed(value) }
+                            }
                         }
                     }
-                    Text(ui(UiR.string.end_behavior), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EndBehavior.entries.forEach { value ->
-                            OverlayChip(endBehaviorLabel(ui, value), active = endBehavior == value) { onEndBehavior(value) }
+                    PanelGroup(ui(UiR.string.end_behavior)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            EndBehavior.entries.forEach { value ->
+                                OverlayChip(endBehaviorLabel(ui, value), active = endBehavior == value) { onEndBehavior(value) }
+                            }
                         }
                     }
                 }
@@ -537,34 +545,52 @@ private fun OpenSourcePlayer(
     }
 }
 
+/** One option group in the phone settings panel: its title hugs the chips 8dp above them. */
+@Composable
+private fun PanelGroup(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = XViewTypography.hint, color = XViewColors.muted)
+        content()
+    }
+}
+
 /** Countdown card shown when a video ended with AUTO_NEXT and a next item exists. */
 @Composable
 private fun CountdownCard(author: String, seconds: Int, onPlayNow: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val ui = rememberStrings()
     val tv = isTelevision()
-    Column(modifier.background(XViewColors.scrim.copy(alpha = .84f), XViewShapes.medium).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(ui(UiR.string.auto_next_notice, seconds, author), color = XViewColors.text, style = MaterialTheme.typography.labelMedium)
+    Column(modifier.background(XViewColors.scrim.copy(alpha = .84f), XViewShapes.medium).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(ui(UiR.string.auto_next_notice, seconds, author), color = XViewColors.text, style = XViewTypography.body)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (tv) TvControl(ui(UiR.string.play_now), compact = true, click = onPlayNow)
-            else XButton(onClick = onPlayNow) { Text(ui(UiR.string.play_now)) }
+            else XButton(onClick = onPlayNow, shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)) {
+                Text(ui(UiR.string.play_now), style = XViewTypography.chip)
+            }
             if (tv) TvControl(ui(UiR.string.cancel), compact = true, click = onCancel)
-            else XButton(onClick = onCancel) { Text(ui(UiR.string.cancel)) }
+            else XButton(onClick = onCancel, shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)) {
+                Text(ui(UiR.string.cancel), style = XViewTypography.chip)
+            }
         }
     }
 }
 
-/** Compact translucent chip used by the phone overlay; touch-capable and focus-visible on every screen. */
+/** Compact translucent pill used by the phone overlay; touch-capable and focus-visible on every screen. */
 @Composable
 private fun OverlayChip(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     XButton(onClick = onClick, enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.heightIn(min = 36.dp)
+            .border(1.dp, if (active) XViewColors.primary.copy(alpha = .6f) else XViewColors.outline, XViewShapes.pill),
+        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.colors(
             containerColor = XViewColors.scrim.copy(alpha = .55f),
             contentColor = if (active) XViewColors.primary else XViewColors.text,
             disabledContainerColor = XViewColors.scrim.copy(alpha = .35f), disabledContentColor = XViewColors.muted,
             focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text(label, style = XViewTypography.chip, maxLines = 1)
     }
 }
 

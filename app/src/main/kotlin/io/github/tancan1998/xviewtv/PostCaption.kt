@@ -7,9 +7,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.tancan1998.xviewtv.core.designsystem.XViewColors
+import io.github.tancan1998.xviewtv.core.designsystem.XViewShapes
+import io.github.tancan1998.xviewtv.core.designsystem.XViewTypography
 import io.github.tancan1998.xviewtv.core.designsystem.XButton
 import io.github.tancan1998.xviewtv.core.designsystem.rememberStrings
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
@@ -38,14 +39,16 @@ internal fun PostCaption(post: Post, translator: PostTranslator?, language: Stri
     }
     val translated = translation != null && !showOriginal
     val shown = if (translated) translation!!.text else post.text
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Body text and its original/translation pill stay one group, 8dp apart.
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(shown.ifBlank { ui(UiR.string.view_media) }, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall, color = XViewColors.muted)
+            style = XViewTypography.body, color = XViewColors.textSecondary)
         if (translation != null) {
             XButton(onClick = { showOriginal = !showOriginal },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                shape = androidx.tv.material3.ButtonDefaults.shape(shape = XViewShapes.pill),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(ui(if (showOriginal) UiR.string.show_translation else UiR.string.show_original),
-                    style = MaterialTheme.typography.labelSmall)
+                    style = XViewTypography.chip)
             }
         }
     }
