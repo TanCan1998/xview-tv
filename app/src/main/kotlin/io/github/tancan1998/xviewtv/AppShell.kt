@@ -14,6 +14,8 @@ import androidx.compose.ui.focus.*
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -223,8 +225,12 @@ internal fun AppShell(
             }
         }
         if (destination == Destination.HOME && !mediaOverlay.value && (settingsVisible || !tv)) {
-            XButton(onClick = { go(Destination.SETTINGS) }, modifier = Modifier.align(Alignment.TopEnd).padding(if (tv) 24.dp else 14.dp).focusRequester(settingsFocus)) {
-                Text(ui(UiR.string.settings))
+            val settingsLabel = ui(UiR.string.settings)
+            XButton(onClick = { go(Destination.SETTINGS) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(if (tv) 24.dp else 14.dp).focusRequester(settingsFocus)
+                    .semantics { contentDescription = settingsLabel },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                Text("\u2699", style = MaterialTheme.typography.titleLarge)
             }
         }
     }

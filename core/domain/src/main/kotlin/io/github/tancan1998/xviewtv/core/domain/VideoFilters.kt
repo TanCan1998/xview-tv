@@ -81,3 +81,30 @@ class FilterAndSortVideos {
     operator fun invoke(posts: List<Post>, criteria: VideoFilterCriteria): List<Post> =
         VideoFilterRules.sort(posts.filter { VideoFilterRules.matches(it, criteria) }, criteria.sort)
 }
+
+/** Stable string form of the chip bar state for local preference storage; invalid input yields null. */
+object VideoFilterCodec {
+    private const val SEPARATOR = "|"
+
+    fun encode(criteria: VideoFilterCriteria): String = listOf(
+        criteria.duration.name,
+        criteria.orientation.name,
+        criteria.includeGifs.toString(),
+        criteria.excludeReposts.toString(),
+        criteria.sort.name,
+    ).joinToString(SEPARATOR)
+
+    fun decode(raw: String?): VideoFilterCriteria? {
+        val parts = raw?.split(SEPARATOR) ?: return null
+        if (parts.size != 5) return null
+        return runCatching {
+            VideoFilterCriteria(
+                duration = DurationFilter.valueOf(parts[0]),
+                orientation = OrientationFilter.valueOf(parts[1]),
+                includeGifs = parts[2].toBooleanStrict(),
+                excludeReposts = parts[3].toBooleanStrict(),
+                sort = VideoSortOrder.valueOf(parts[4]),
+            )
+        }.getOrNull()
+    }
+}

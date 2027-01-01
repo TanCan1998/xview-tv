@@ -67,6 +67,19 @@ class VideoFilterTest {
         assertEquals(listOf("b", "a", "c", "d"), f(liked, VideoFilterCriteria(sort = VideoSortOrder.LIKES_DESC)).map { it.id })
     }
 
+    @Test fun codecRoundTripsEveryFieldAndRejectsMalformedValues() {
+        val criteria = VideoFilterCriteria(DurationFilter.LONG, OrientationFilter.PORTRAIT,
+            includeGifs = false, excludeReposts = true, sort = VideoSortOrder.LIKES_DESC)
+        assertEquals(criteria, VideoFilterCodec.decode(VideoFilterCodec.encode(criteria)))
+        assertEquals(VideoFilterCriteria(), VideoFilterCodec.decode(VideoFilterCodec.encode(VideoFilterCriteria())))
+        assertNull(VideoFilterCodec.decode(null))
+        assertNull(VideoFilterCodec.decode(""))
+        assertNull(VideoFilterCodec.decode("ALL|ALL|true|false"))
+        assertNull(VideoFilterCodec.decode("BOGUS|ALL|true|false|DEFAULT"))
+        assertNull(VideoFilterCodec.decode("ALL|ALL|maybe|false|DEFAULT"))
+        assertNull(VideoFilterCodec.decode("ALL|ALL|true|false|BOGUS"))
+    }
+
     @Test fun defaultCriteriaIsTimelineOrderAndChipsCycleBackToStart() {
         val defaults = VideoFilterCriteria()
         assertTrue(defaults.isDefault)

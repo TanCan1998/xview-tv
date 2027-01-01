@@ -69,7 +69,11 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     }
     var endBehavior by remember { mutableStateOf(preferences.endBehavior()) }
     var speed by remember { mutableFloatStateOf(preferences.playbackSpeed()) }
-    val qualityPreference = remember { preferences.qualityPreference() }
+    var qualityPreference by remember { mutableStateOf(preferences.qualityPreference()) }
+    val changeQualityPreference: (QualityPreference) -> Unit = { value ->
+        qualityPreference = value
+        preferences.saveQualityPreference(value)
+    }
     val entryKey = entry?.let { "${it.post.id}:${it.media.id}" }
     val cancelEnd = remember(entryKey) { mutableStateOf<(() -> Unit)?>(null) }
     // One connection pool per proxy configuration; switching videos reuses it instead of rebuilding TLS.
@@ -94,7 +98,7 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
             OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
                 resumeKey = "${entry.post.id}:${attachment.id}", resume = resume,
                 speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
-                qualityPreference = qualityPreference,
+                qualityPreference = qualityPreference, onQualityPreference = changeQualityPreference,
                 post = entry.post, translator = translator, language = language, queueLabel = "", avatar = avatar,
                 tvTitle = ui(UiR.string.player_queue, entry.post.author.username, safeIndex + 1, queue.size),
                 onBack = exit, onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } },
@@ -137,7 +141,7 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
                 OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
                     resumeKey = "${current.post.id}:${attachment.id}", resume = resume,
                     speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
-                    qualityPreference = qualityPreference,
+                    qualityPreference = qualityPreference, onQualityPreference = changeQualityPreference,
                     post = current.post, translator = translator, language = language,
                     queueLabel = ui(UiR.string.player_queue, current.post.author.username, safeIndex + 1, queue.size),
                     avatar = avatar,
@@ -167,7 +171,7 @@ private fun OpenSourcePlayer(
     resumeKey: String, resume: ResumePositions,
     speed: Float, onSpeed: (Float) -> Unit,
     endBehavior: EndBehavior, onEndBehavior: (EndBehavior) -> Unit,
-    qualityPreference: QualityPreference,
+    qualityPreference: QualityPreference, onQualityPreference: (QualityPreference) -> Unit = {},
     post: Post?, translator: PostTranslator?, language: String, queueLabel: String,
     avatar: @Composable (String?, Modifier) -> Unit,
     tvTitle: String = "", onBack: () -> Unit = {}, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null,
@@ -363,6 +367,14 @@ private fun OpenSourcePlayer(
     }
     fun changeQuality(source: VideoVariant, value: Int) {
         applySource(source, value, player.currentPosition, player.playWhenReady)
+        // Remember a manual choice as the default quality for later videos and sessions.
+        val remembered = when {
+            value < 0 -> QualityPreference.AUTO
+            value == mp4.lastIndex -> QualityPreference.HIGHEST
+            value == 0 -> QualityPreference.DATA_SAVER
+            else -> null
+        }
+        if (remembered != null && remembered != qualityPreference) onQualityPreference(remembered)
     }
     val surface: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize().background(XViewColors.scrim)) {

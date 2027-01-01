@@ -93,12 +93,16 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
     var page by rememberSaveable { mutableStateOf(LibraryPage.HOME) }
     var draft by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
-    var searchSortName by rememberSaveable { mutableStateOf(SearchSort.LATEST.name) }
-    val searchSort = runCatching { SearchSort.valueOf(searchSortName) }.getOrDefault(SearchSort.LATEST)
     val appContext = LocalContext.current.applicationContext
     val searchHistoryPrefs = remember(appContext) {
         appContext.getSharedPreferences("search_history", Context.MODE_PRIVATE)
     }
+    var searchSortName by rememberSaveable {
+        val saved = searchHistoryPrefs.getString("sort", null)
+        mutableStateOf(SearchSort.entries.firstOrNull { it.name == saved }?.name ?: SearchSort.LATEST.name)
+    }
+    val searchSort = runCatching { SearchSort.valueOf(searchSortName) }.getOrDefault(SearchSort.LATEST)
+    LaunchedEffect(searchSortName) { searchHistoryPrefs.edit().putString("sort", searchSortName).apply() }
     var searchHistory by remember {
         mutableStateOf(SearchHistoryPolicy.decode(searchHistoryPrefs.getString("entries", null)))
     }

@@ -1,5 +1,6 @@
 package io.github.tancan1998.xviewtv.feature.home
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
@@ -60,7 +62,13 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     var message by remember(repository) { mutableStateOf("") }
     val filter = MediaFilter.VIDEOS
     val filterVideos = remember { FilterAndSortVideos() }
-    var criteria by rememberSaveable(repository, stateSaver = CriteriaSaver) { mutableStateOf(VideoFilterCriteria()) }
+    val appContext = LocalContext.current.applicationContext
+    val filterStore = remember(appContext) { appContext.getSharedPreferences("video_filter", Context.MODE_PRIVATE) }
+    // Filter state is restored from local storage and saved automatically on every change.
+    var criteria by rememberSaveable(stateSaver = CriteriaSaver) {
+        mutableStateOf(VideoFilterCodec.decode(filterStore.getString("criteria", null)) ?: VideoFilterCriteria())
+    }
+    LaunchedEffect(criteria) { filterStore.edit().putString("criteria", VideoFilterCodec.encode(criteria)).apply() }
     var selected by remember { mutableStateOf<Post?>(null) }
     var visibleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var restoreId by remember { mutableStateOf<String?>(null) }
