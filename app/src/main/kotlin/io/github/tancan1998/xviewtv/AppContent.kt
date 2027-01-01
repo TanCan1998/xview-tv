@@ -2,10 +2,8 @@ package io.github.tancan1998.xviewtv
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.Text
+import io.github.tancan1998.xviewtv.core.domain.ResumePositions
 import io.github.tancan1998.xviewtv.core.network.*
 import io.github.tancan1998.xviewtv.feature.home.LibraryScreen
 import kotlinx.coroutines.*
@@ -16,20 +14,18 @@ import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 @Composable
 internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
     val ui = rememberStrings()
-    AppShell(registerMenuHandler) { account, proxy ->
+    AppShell(registerMenuHandler) { account, proxy, openSettings ->
         val mediaOverlay = LocalMediaOverlay.current
         val context = LocalContext.current.applicationContext
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        var started by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-        DisposableEffect(lifecycle) {
-            val observer = LifecycleEventObserver { _, _ -> started = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
-            lifecycle.addObserver(observer)
-            onDispose { lifecycle.removeObserver(observer) }
-        }
-        key(account.id) { if (started) {
+        // The account tree stays composed across ON_PAUSE/ON_RESUME: XWebClient, MediaImages,
+        // FeedCache and scroll state survive a trip to another app. Player auto-pause is handled
+        // by MediaViewer's own ON_PAUSE observer, independent of this tree.
+        key(account.id) {
             var client by remember(account, proxy) { mutableStateOf<XWebClient?>(null) }
             val owned = remember(account, proxy) { java.util.concurrent.atomic.AtomicReference<XWebClient?>(null) }
-            val images = remember(account, proxy) { MediaImages(proxy) }
+            val images = remember(account, proxy) { MediaImages(context, proxy) }
+            // Account-scoped in-memory resume table; cleared automatically when the account changes.
+            val resume = remember(account.id) { ResumePositions() }
             var error by remember(account, proxy) { mutableStateOf(false) }
             var restoreAttempt by remember(account, proxy) { mutableIntStateOf(0) }
             LaunchedEffect(account, proxy, restoreAttempt) {
@@ -37,7 +33,8 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
                 try {
                     val saved = withContext(Dispatchers.IO) { SessionVault(context).load() }
                     check(saved?.account?.id == account.id)
-                    val created = XWebClient(proxy, saved!!.session, account.id, account.username)
+                    val created = XWebClient(proxy, saved!!.session, account.id, account.username,
+                        snapshots = ProtocolSnapshotPrefs(context))
                     owned.set(created); client = created
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { error = true }
@@ -49,15 +46,20 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             } else locale.language.ifBlank { "en" }
             client?.let { web ->
                 LibraryScreen(web, web, web, lang, onMediaVisibility = { mediaOverlay?.value = it },
-                    image = { url, modifier -> RemoteImage(images, url, modifier) },
-                    media = { post, queue, back -> MediaViewer(post, queue, proxy, back) })
+                    image = { url, modifier, maxPx -> RemoteImage(images, url, modifier, maxPx = maxPx) },
+                    media = { post, queue, back, more, actions ->
+                        MediaViewer(post, queue, proxy, back, more, actions, translator = web, language = lang, resume = resume,
+                            avatar = { url, modifier -> RemoteImage(images, url, modifier, maxPx = 160) })
+                    },
+                    accountKey = account.id, engagement = web, onOpenSettings = openSettings)
             } ?: DetailPage(ui(UiR.string.app_title), ui(if (error) UiR.string.restore_failed else UiR.string.restoring)) {
                 if (error) {
                     XButton(onClick = { restoreAttempt++ }) { Text(ui(UiR.string.vault_retry)) }
                 } else {
+                    // Cold-start vault read or account switch always shows an explicit loading state.
                     LoadingIndicator(label = ui(UiR.string.restoring)); MediaSkeleton()
                 }
             }
-        } }
+        }
     }
 }

@@ -1,6 +1,9 @@
 package io.github.tancan1998.xviewtv
 
 import android.content.Context
+import io.github.tancan1998.xviewtv.core.domain.EndBehavior
+import io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy
+import io.github.tancan1998.xviewtv.core.domain.QualityPreference
 import io.github.tancan1998.xviewtv.core.network.ProxyConfig
 import io.github.tancan1998.xviewtv.core.network.ProxyMode
 
@@ -39,6 +42,16 @@ class AppPreferences(context: Context) {
     }
     fun seekBack(): Int = io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekSeconds(preferences.getInt("seek_back", 10))
     fun seekForward(): Int = io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekSeconds(preferences.getInt("seek_forward", 10))
+    fun endBehavior(): EndBehavior = PlaybackPolicy.endBehavior(preferences.getString("end_behavior", null))
+    fun saveEndBehavior(value: EndBehavior): Boolean =
+        preferences.edit().putString("end_behavior", value.name).commit()
+    fun playbackSpeed(): Float = PlaybackPolicy.speed(preferences.getFloat("playback_speed", 1f))
+    fun savePlaybackSpeed(value: Float): Boolean =
+        preferences.edit().putFloat("playback_speed", PlaybackPolicy.speed(value)).commit()
+    fun qualityPreference(): QualityPreference =
+        PlaybackPolicy.qualityPreference(preferences.getString("quality_preference", null))
+    fun saveQualityPreference(value: QualityPreference): Boolean =
+        preferences.edit().putString("quality_preference", value.name).commit()
     fun saveSeek(back: Int, forward: Int): Boolean {
         require(back in io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekChoices && forward in io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy.seekChoices)
         return preferences.edit().putInt("seek_back", back).putInt("seek_forward", forward).commit()

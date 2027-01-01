@@ -62,6 +62,10 @@ data class Post(
     val quotedPostId: String? = null,
     val repostedPostId: String? = null,
     val language: String? = null,
+    val liked: Boolean = false,
+    val likeCount: Long? = null,
+    val repostCount: Long? = null,
+    val viewCount: Long? = null,
 )
 data class RequestUsage(val requestCount: Int, val remainingRequests: Long? = null)
 data class Page<T>(

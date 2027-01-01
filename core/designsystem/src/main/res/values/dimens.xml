@@ -6,4 +6,10 @@
     <dimen name="corner_section">20dp</dimen>
     <dimen name="corner_creator">16dp</dimen>
     <dimen name="pull_refresh_threshold">72dp</dimen>
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_sm">8dp</dimen>
+    <dimen name="space_md">10dp</dimen>
+    <dimen name="space_lg">16dp</dimen>
+    <dimen name="space_xl">20dp</dimen>
+    <dimen name="space_xxl">24dp</dimen>
 </resources>

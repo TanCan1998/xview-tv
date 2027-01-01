@@ -34,9 +34,10 @@ object WebProtocolDiscovery {
         return RelayOperation(id, name, providers)
     }
 
-    internal fun relayOperation(js: String, name: String): RelayOperation? {
+    internal fun relayOperation(js: String, name: String, kind: String = "query"): RelayOperation? {
         require(moduleName.matches(name))
-        val params = Regex("params:\\{id:[\"'`]([A-Za-z0-9_-]+)[\"'`],metadata:\\{[^}]*\\},name:[\"'`]$name[\"'`],operationKind:[\"'`]query[\"'`],text:null(?:,providedVariables:\\{([^}]*)\\})?\\}")
+        require(kind == "query" || kind == "mutation") { "Unsupported relay operation kind" }
+        val params = Regex("params:\\{id:[\"'`]([A-Za-z0-9_-]+)[\"'`],metadata:\\{[^}]*\\},name:[\"'`]$name[\"'`],operationKind:[\"'`]$kind[\"'`],text:null(?:,providedVariables:\\{([^}]*)\\})?\\}")
             .find(js) ?: return null
         val providers = Regex("(__relay_internal__pv__[a-zA-Z0-9_]+):").findAll(params.groupValues[2])
             .associate { val key = it.groupValues[1]; key to (key == "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider") }
@@ -51,6 +52,7 @@ object WebProtocolDiscovery {
             "SearchTimeline" -> listOf("SearchTimeline", "Search")
             "Following" -> listOf("UserLists", "Following", "Profile")
             "Likes", "UserMedia", "UserTweets" -> listOf("Profile", "UserProfile")
+            "FavoriteTweet", "UnfavoriteTweet" -> listOf("Favorite", "Tweet")
             else -> emptyList()
         }
         val pairs = Regex("([0-9]{1,6}):\"([^\"]{1,240})\"").findAll(html).map { it.groupValues[1] to it.groupValues[2] }.toList()

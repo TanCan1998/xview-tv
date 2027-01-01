@@ -6,8 +6,8 @@ android {
     namespace = "io.github.tancan1998.xviewtv"
     defaultConfig {
         applicationId = "io.github.tancan1998.xviewtv"
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
         testInstrumentationRunner = "io.github.tancan1998.xviewtv.PlaybackComponentInstrumentation"
     }
     sourceSets.getByName("main").assets.directories.add("../web/pairing")
