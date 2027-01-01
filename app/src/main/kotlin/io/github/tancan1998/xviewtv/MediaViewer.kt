@@ -4,8 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,11 +20,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -35,6 +48,9 @@ import androidx.tv.material3.*
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import io.github.tancan1998.xviewtv.core.domain.*
+import io.github.tancan1998.xviewtv.core.domain.PlaybackSwipePolicy
+import io.github.tancan1998.xviewtv.core.domain.SwipeDirection
+import io.github.tancan1998.xviewtv.core.domain.SwipeOutcome
 import io.github.tancan1998.xviewtv.core.model.*
 import io.github.tancan1998.xviewtv.core.network.*
 import io.github.tancan1998.xviewtv.feature.home.PlayerActions
@@ -248,6 +264,15 @@ private fun OpenSourcePlayer(
     var captionExpanded by remember(media.id) { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(player.playbackState == Player.STATE_BUFFERING) }
     var showBuffering by remember { mutableStateOf(false) }
+    // Phone self-drawn control state: progress polling only runs while the overlay is open.
+    var seeking by remember { mutableStateOf(false) }
+    var position by remember { mutableLongStateOf(0) }
+    var duration by remember { mutableLongStateOf(0) }
+    var buffered by remember { mutableLongStateOf(0) }
+    var seekFraction by remember { mutableStateOf<Float?>(null) }
+    var controlsActivity by remember { mutableIntStateOf(0) }
+    var swipeHint by remember { mutableIntStateOf(0) }
+    var edgeNotice by remember { mutableStateOf("") }
     val currentUi by rememberUpdatedState(ui)
     val latestNext by rememberUpdatedState(onNext)
     val latestBehavior by rememberUpdatedState(endBehavior)
@@ -272,6 +297,31 @@ private fun OpenSourcePlayer(
             resumeNotice = currentUi(UiR.string.resumed_from, MediaFormat.clock(resumeAt))
             delay(2600); resumeNotice = ""
         }
+    }
+    // Poll progress only while the phone overlay (or a drag) actually needs the numbers.
+    LaunchedEffect(tv, controlsVisible, panel, seeking) {
+        if (tv || !(controlsVisible || panel != PhonePanel.NONE || seeking)) return@LaunchedEffect
+        while (true) {
+            position = player.currentPosition.coerceAtLeast(0)
+            duration = player.duration.coerceAtLeast(0)
+            buffered = player.bufferedPosition.coerceAtLeast(0)
+            delay(250)
+        }
+    }
+    // Main controls auto-hide after ~3.2s while playing without any secondary overlay or drag.
+    LaunchedEffect(controlsVisible, controlsActivity, feedbackSerial, playing, panel, captionExpanded, seeking, countdown, tv) {
+        if (!tv && controlsVisible && playing && panel == PhonePanel.NONE && !captionExpanded && !seeking && countdown == 0) {
+            delay(3200)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(edgeNotice) { if (edgeNotice.isNotEmpty()) { delay(1600); edgeNotice = "" } }
+    fun togglePlayback() {
+        if (player.playWhenReady) player.pause() else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+            player.play()
+        }
+        controlsActivity++
     }
     // Buffering indicator appears only when a stall lasts longer than 250ms (start, quality switch, network).
     LaunchedEffect(buffering) {
@@ -390,13 +440,9 @@ private fun OpenSourcePlayer(
                 val videoView = if (tv) android.view.LayoutInflater.from(ctx).inflate(R.layout.tv_video_surface, null, false) as GesturePlayerView
                     else GesturePlayerView(ctx)
                 videoView.apply {
-                useController = !tv; controllerShowTimeoutMs = 2500; controllerAutoShow = !tv
+                // Native Media3 controls are disabled on every screen; the phone draws its own.
+                useController = false
                 if (tv) { isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS }
-                setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                setShowFastForwardButton(true); setShowRewindButton(true); setShowNextButton(false); setShowPreviousButton(false)
-                if (!tv) setControllerVisibilityListener(androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
-                    controlsVisible = visibility == android.view.View.VISIBLE
-                })
                 this.player = player
                 this.speed = { player.playbackParameters.speed }
                 this.changeSpeed = { player.setPlaybackSpeed(it) }
@@ -407,9 +453,34 @@ private fun OpenSourcePlayer(
                     if (BuildConfig.DEBUG) android.util.Log.d("XViewPlayback", "seek offset=${if (right) seconds else -seconds} position=${player.currentPosition}")
                     feedback = currentUi(UiR.string.seek_feedback, if (right) "+" else "−", seconds); feedbackSerial++
                 }
-                view = this; if (!tv) showController()
+                // Blank tap: close the open secondary overlay first, otherwise toggle the main controls.
+                this.onSurfaceTap = {
+                    when {
+                        panel != PhonePanel.NONE -> { panel = PhonePanel.NONE; controlsActivity++ }
+                        captionExpanded -> { captionExpanded = false; controlsActivity++ }
+                        !tv -> {
+                            controlsVisible = !controlsVisible
+                            if (!controlsVisible) { captionExpanded = false; panel = PhonePanel.NONE }
+                            controlsActivity++
+                        }
+                    }
+                }
+                this.canSwipe = { !tv && panel == PhonePanel.NONE && !captionExpanded && !seeking }
+                this.swipeHint = { direction -> swipeHint = direction ?: 0 }
+                this.swipe = { direction ->
+                    controlsActivity++
+                    val target = if (direction > 0) io.github.tancan1998.xviewtv.core.domain.SwipeDirection.NEXT
+                        else io.github.tancan1998.xviewtv.core.domain.SwipeDirection.PREVIOUS
+                    when (PlaybackSwipePolicy.resolve(target, onNext != null, onPrevious != null)) {
+                        SwipeOutcome.NEXT -> onNext?.invoke()
+                        SwipeOutcome.PREVIOUS -> onPrevious?.invoke()
+                        SwipeOutcome.AT_LAST -> edgeNotice = currentUi(UiR.string.queue_last)
+                        SwipeOutcome.AT_FIRST -> edgeNotice = currentUi(UiR.string.queue_first)
+                    }
+                }
+                view = this
             } }, modifier = Modifier.fillMaxSize(), update = { it.player = player },
-                onRelease = { it.finishBoost(); it.player = null; if (view === it) view = null })
+                onRelease = { it.finishBoost(); it.player = null; it.onSurfaceTap = null; it.swipe = null; it.swipeHint = null; it.canSwipe = null; swipeHint = 0; if (view === it) view = null })
         }
     }
     val qualityOptions: @Composable () -> Unit = {
@@ -453,7 +524,7 @@ private fun OpenSourcePlayer(
         }
         return
     }
-    // Phone: full-screen surface with a Media3-controller-linked gradient overlay; no permanent rows.
+    // Phone: full-screen video surface with fully self-drawn controls (native Media3 UI disabled).
     Box(Modifier.fillMaxSize().background(XViewColors.player)) {
         surface()
         val notice = boost?.let { ui(UiR.string.boost, String.format(java.util.Locale.ROOT, "%.1f", it)) } ?: feedback
@@ -467,18 +538,27 @@ private fun OpenSourcePlayer(
                 .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 14.dp, vertical = 8.dp),
                 color = XViewColors.success, style = XViewTypography.chip)
         }
-        if (showBuffering) BufferingOverlay(Modifier.align(Alignment.Center))
         if (overlayVisible) {
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(120.dp)
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(140.dp)
                 .background(Brush.verticalGradient(listOf(XViewColors.scrim.copy(alpha = .88f), XViewColors.transparent))))
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(150.dp)
-                .background(Brush.verticalGradient(listOf(XViewColors.transparent, XViewColors.scrim.copy(alpha = .88f)))))
-            // Top bar: back + author identity (weighted so it is never squeezed) + settings gear.
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(190.dp)
+                .background(Brush.verticalGradient(listOf(XViewColors.transparent, XViewColors.scrim.copy(alpha = .9f)))))
+            // Secondary overlay open: a transparent full-screen layer closes only that overlay on tap.
+            if (panel != PhonePanel.NONE || captionExpanded) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures(onTap = {
+                        panel = PhonePanel.NONE
+                        captionExpanded = false
+                        controlsActivity++
+                    })
+                })
+            }
+            // Top bar: back + author identity (weighted) + like + settings gear.
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OverlayChip("←") { onBack() }
                 if (post != null) {
-                    XButton(onClick = { onOpenAuthor?.invoke() }, enabled = onOpenAuthor != null,
+                    XButton(onClick = { onOpenAuthor?.invoke(); controlsActivity++ }, enabled = onOpenAuthor != null,
                         modifier = Modifier.weight(1f),
                         shape = ButtonDefaults.shape(shape = XViewShapes.pill),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -496,8 +576,13 @@ private fun OpenSourcePlayer(
                         }
                     }
                 } else Spacer(Modifier.weight(1f))
+                likeState?.let { state ->
+                    OverlayChip(likeSummary(state), active = state.liked, enabled = !likePending,
+                        highlightColor = XViewColors.like) { controlsActivity++; onToggleLike?.invoke() }
+                }
                 OverlayChip("⚙", active = panel == PhonePanel.CONTROLS) {
                     panel = if (panel == PhonePanel.CONTROLS) PhonePanel.NONE else PhonePanel.CONTROLS
+                    controlsActivity++
                 }
             }
             if (captionExpanded && post != null) {
@@ -506,8 +591,8 @@ private fun OpenSourcePlayer(
                         .background(XViewColors.scrim.copy(alpha = .86f), XViewShapes.medium).padding(16.dp))
             }
             if (panel == PhonePanel.CONTROLS) {
-                // Each option group keeps its title 8dp above the row; groups sit 18dp apart.
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 110.dp)
+                // Settings sheet: no fixed offsets for a native bar, just a safe bottom margin.
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 16.dp)
                     .background(XViewColors.scrim.copy(alpha = .9f), XViewShapes.medium).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     PanelGroup(ui(UiR.string.quality)) {
@@ -533,34 +618,149 @@ private fun OpenSourcePlayer(
                         }
                     }
                 }
-            } else {
-                // Bottom action bar sits just above the Media3 controller: prev / next / like / caption / rotate.
-                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, bottom = 84.dp)
-                    .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OverlayChip(ui(UiR.string.previous_video), enabled = onPrevious != null) { onPrevious?.invoke() }
-                    OverlayChip(ui(UiR.string.next_video), enabled = onNext != null) { onNext?.invoke() }
-                    likeState?.let { state ->
-                        OverlayChip(likeSummary(state), active = state.liked, enabled = !likePending,
-                            highlightColor = XViewColors.like) { onToggleLike?.invoke() }
+            } else if (controlsVisible) {
+                // Center play/pause (buffering has its own overlay and never overlaps the button).
+                if (!showBuffering && countdown == 0) {
+                    Box(Modifier.align(Alignment.Center)) {
+                        PlayPauseButton(playing = playing, onClick = { togglePlayback() })
                     }
-                    if (post != null) OverlayChip(ui(if (captionExpanded) UiR.string.caption_hide else UiR.string.caption_expand), active = captionExpanded) {
-                        captionExpanded = !captionExpanded
-                        panel = PhonePanel.NONE
+                }
+                // Bottom self-drawn progress bar + time + compact function buttons.
+                val shownPosition = seekFraction?.let { (it * duration).toLong() } ?: position
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${MediaFormat.clock(shownPosition)} / ${MediaFormat.clock(duration)}",
+                            style = XViewTypography.meta, color = XViewColors.text)
+                        Spacer(Modifier.weight(1f))
+                        if (post != null) OverlayChip(ui(if (captionExpanded) UiR.string.caption_hide else UiR.string.caption_expand), active = captionExpanded) {
+                            captionExpanded = !captionExpanded
+                            panel = PhonePanel.NONE
+                            controlsActivity++
+                        }
+                        if (onFlipOrientation != null) OverlayChip(ui(if (landscape) UiR.string.rotate_portrait else UiR.string.rotate_landscape)) {
+                            onFlipOrientation(); controlsActivity++
+                        }
                     }
-                    if (onFlipOrientation != null) OverlayChip(ui(if (landscape) UiR.string.rotate_portrait else UiR.string.rotate_landscape)) {
-                        onFlipOrientation()
-                    }
+                    PlayerProgressBar(player, position, duration, buffered, enabled = controlsVisible,
+                        onSeekStart = { seeking = true; controlsActivity++ },
+                        onPreview = { fraction -> seekFraction = fraction },
+                        onSeekEnd = { seeking = false; controlsActivity++ })
                 }
             }
         }
+        // Vertical swipe hints: next fades in from the top, previous from the bottom.
+        if (swipeHint != 0) {
+            val hintText = ui(if (swipeHint > 0) UiR.string.swipe_next_hint else UiR.string.swipe_prev_hint)
+            val hintModifier = if (swipeHint > 0) Modifier.align(Alignment.TopCenter).padding(top = 88.dp)
+            else Modifier.align(Alignment.BottomCenter).padding(bottom = 170.dp)
+            Text(hintText, modifier = hintModifier.background(XViewColors.scrim.copy(alpha = .78f), XViewShapes.pill)
+                .padding(horizontal = 16.dp, vertical = 8.dp), color = XViewColors.text, style = XViewTypography.body)
+        }
+        if (edgeNotice.isNotEmpty()) {
+            Text(edgeNotice, modifier = Modifier.align(Alignment.Center).background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.pill)
+                .padding(horizontal = 16.dp, vertical = 8.dp), color = XViewColors.text, style = XViewTypography.body)
+        }
+        if (showBuffering) BufferingOverlay(Modifier.align(Alignment.Center))
         if (countdown > 0 && nextPost != null) {
             CountdownCard(nextPost.author.username, countdown,
                 onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() },
                 onCancel = cancelCountdown, modifier = Modifier.align(Alignment.Center))
         }
-        if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp)) { retryOrError() }
+        if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)) { retryOrError() }
+    }
+}
+
+/** Circular translucent self-drawn Play/Pause button shown in the middle of the phone surface. */
+@Composable
+private fun PlayPauseButton(playing: Boolean, onClick: () -> Unit) {
+    val ui = rememberStrings()
+    val label = ui(if (playing) UiR.string.pause_video else UiR.string.play_video)
+    val iconColor = XViewColors.text
+    XButton(onClick = onClick,
+        modifier = Modifier.size(64.dp).semantics { contentDescription = label },
+        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+        contentPadding = PaddingValues(0.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = XViewColors.scrim.copy(alpha = .55f), contentColor = iconColor,
+            focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(26.dp)) {
+                if (playing) {
+                    val barWidth = size.width * 0.22f
+                    val corner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    drawRoundRect(iconColor, Offset(size.width * 0.18f, size.height * 0.12f),
+                        Size(barWidth, size.height * 0.76f), corner)
+                    drawRoundRect(iconColor, Offset(size.width * 0.60f, size.height * 0.12f),
+                        Size(barWidth, size.height * 0.76f), corner)
+                } else {
+                    val path = Path().apply {
+                        moveTo(size.width * 0.22f, size.height * 0.12f)
+                        lineTo(size.width * 0.88f, size.height * 0.5f)
+                        lineTo(size.width * 0.22f, size.height * 0.88f)
+                        close()
+                    }
+                    drawPath(path, iconColor)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Self-drawn progress bar: total track, buffered track, played track and a thumb. Drag updates
+ * only the local preview fraction; a single precise seek happens on release.
+ */
+@Composable
+private fun PlayerProgressBar(player: Player, position: Long, duration: Long, buffered: Long,
+    enabled: Boolean, onSeekStart: () -> Unit, onPreview: (Float?) -> Unit, onSeekEnd: () -> Unit,
+    modifier: Modifier = Modifier) {
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var widthPx by remember { mutableIntStateOf(0) }
+    val trackColor = XViewColors.outline
+    val bufferColor = XViewColors.muted.copy(alpha = .55f)
+    val playedColor = XViewColors.primary
+    val thumbColor = XViewColors.text
+    val fraction = dragFraction ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val bufferFraction = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    Box(modifier.fillMaxWidth().height(28.dp)
+        .onSizeChanged { widthPx = it.width }
+        .pointerInput(duration, widthPx, enabled) {
+            if (!enabled || duration <= 0 || widthPx <= 0) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                var current = (down.position.x / widthPx).coerceIn(0f, 1f)
+                dragFraction = current
+                onPreview(current)
+                onSeekStart()
+                drag(down.id) { change ->
+                    change.consume()
+                    current = (change.position.x / widthPx).coerceIn(0f, 1f)
+                    dragFraction = current
+                    onPreview(current)
+                }
+                onPreview(null)
+                onSeekEnd()
+                dragFraction = null
+                player.seekTo((current * duration).toLong())
+            }
+        }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val centerY = size.height / 2f
+            val trackHeight = 4.dp.toPx()
+            val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            val top = centerY - trackHeight / 2f
+            drawRoundRect(trackColor, Offset(0f, top), Size(size.width, trackHeight), corner)
+            if (bufferFraction > 0f) {
+                drawRoundRect(bufferColor, Offset(0f, top), Size(size.width * bufferFraction, trackHeight), corner)
+            }
+            if (fraction > 0f) {
+                drawRoundRect(playedColor, Offset(0f, top), Size(size.width * fraction, trackHeight), corner)
+            }
+            drawCircle(thumbColor, radius = 7.dp.toPx(), center = Offset(size.width * fraction, centerY))
+        }
     }
 }
 

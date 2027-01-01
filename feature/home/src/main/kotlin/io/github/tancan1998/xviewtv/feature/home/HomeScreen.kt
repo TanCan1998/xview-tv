@@ -56,7 +56,8 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     actions: PlayerActions = PlayerActions(),
     likeStates: Map<String, Boolean> = emptyMap(), likePending: Set<String> = emptySet(),
     onToggleLike: (Post) -> Unit = {}, notice: String = "",
-    cache: FeedCache<FeedSnapshot>? = null, cacheKey: String? = null) {
+    cache: FeedCache<FeedSnapshot>? = null, cacheKey: String? = null,
+    onOpenSettings: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val tv = isTelevision()
     val compact = LocalConfiguration.current.screenWidthDp < 600
@@ -74,6 +75,8 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     var initialLoading by remember(repository) { mutableStateOf(restored == null) }
     var refreshing by remember(repository) { mutableStateOf(false) }
     var loadingMore by remember(repository) { mutableStateOf(false) }
+    // Silent background sync (stale cache refresh or progressive fill) shows a slim top strip.
+    var syncing by remember(repository) { mutableStateOf(false) }
     var message by remember(repository) { mutableStateOf("") }
     var refreshError by remember(repository) { mutableStateOf("") }
     val filter = MediaFilter.VIDEOS
@@ -113,10 +116,11 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     LaunchedEffect(repository, pageRequest) {
         if (pageRequest == 0) return@LaunchedEffect
         val mode = requestMode
-        val spinnerRefresh = mode == RequestMode.REFRESH && manualRefresh && window.posts.isNotEmpty()
+        val hasContent = window.posts.isNotEmpty()
         when {
             mode == RequestMode.MORE -> loadingMore = true
-            mode == RequestMode.REFRESH && window.posts.isNotEmpty() -> if (spinnerRefresh) refreshing = true
+            hasContent && manualRefresh -> refreshing = true
+            hasContent -> syncing = true
             else -> initialLoading = true
         }
         if (mode == RequestMode.REFRESH) refreshError = ""
@@ -133,32 +137,40 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                     hasMore = window.hasMore
                     pages++
                 } while (window.hasMore && filterVideos(window.posts, criteria).size < 8 && pages < 4)
+                if (cacheKey != null) cache?.put(cacheKey, FeedSnapshot(window.posts, window.cursor, window.hasMore))
                 if (anchor != null && posts.none { it.id == anchor }) grid.scrollToItem(0)
             } else {
-                // Initial load and stale-cache refresh always re-read from the head cursor; the
-                // fresh window atomically replaces the old one only after every page succeeds.
+                // Progressive first screen: show page 1 the moment it arrives, then fill in later
+                // pages in the background only when filters hide most of the window.
+                val first = repository.getTimeline(TimelineRequest(limit = 40, cursor = null))
                 val fresh = TimelineWindow()
-                var pages = 0
-                do {
-                    val page = repository.getTimeline(TimelineRequest(limit = 40, cursor = fresh.cursor))
-                    fresh.append(page.copy(items = FilterMedia()(page.items, filter)))
-                    pages++
-                } while (fresh.hasMore && filterVideos(fresh.posts, criteria).size < 8 && pages < 4)
+                fresh.append(first.copy(items = FilterMedia()(first.items, filter)))
                 window.restore(fresh.posts, fresh.cursor, fresh.hasMore)
                 posts = window.posts
                 hasMore = window.hasMore
+                if (cacheKey != null) cache?.put(cacheKey, FeedSnapshot(window.posts, window.cursor, window.hasMore))
+                initialLoading = false; refreshing = false; syncing = false; manualRefresh = false
+                var pages = 1
+                while (window.hasMore && filterVideos(window.posts, criteria).size < 8 && pages < 4) {
+                    loadingMore = true
+                    val next = repository.getTimeline(TimelineRequest(limit = 40, cursor = window.cursor))
+                    window.append(next.copy(items = FilterMedia()(next.items, filter)))
+                    posts = window.posts
+                    hasMore = window.hasMore
+                    if (cacheKey != null) cache?.put(cacheKey, FeedSnapshot(window.posts, window.cursor, window.hasMore))
+                    pages++
+                }
             }
-            if (cacheKey != null) cache?.put(cacheKey, FeedSnapshot(window.posts, window.cursor, window.hasMore))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ContentFailure) {
-            if (mode == RequestMode.REFRESH && window.posts.isNotEmpty()) refreshError = ui.failure(failure.userMessage)
+            if (window.posts.isNotEmpty()) refreshError = ui.failure(failure.userMessage)
             else message = ui.failure(failure.userMessage)
         }
         catch (_: Exception) {
-            if (mode == RequestMode.REFRESH && window.posts.isNotEmpty()) refreshError = ui(UiR.string.feed_error)
+            if (window.posts.isNotEmpty()) refreshError = ui(UiR.string.feed_error)
             else message = ui(UiR.string.feed_error)
         } finally {
-            initialLoading = false; refreshing = false; loadingMore = false; manualRefresh = false
+            initialLoading = false; refreshing = false; syncing = false; loadingMore = false; manualRefresh = false
         }
     }
     LaunchedEffect(repository) { if (tv) (initialFocus ?: refreshFocus).requestFocus() }
@@ -205,11 +217,13 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
             // Group 1 — brand and main navigation.
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(groupGapInner)) {
                 // Phone/tablet: one compact title row; TV folds the brand into the navigation row below.
-                if (!tv) Row(Modifier.fillMaxWidth().padding(end = 64.dp), verticalAlignment = Alignment.CenterVertically,
+                if (!tv) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(ui(UiR.string.app_title), style = XViewTypography.screenBrand, color = XViewColors.text)
                     Text(title ?: ui(UiR.string.following), style = XViewTypography.hint, color = Muted,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    // Gear lives in the title row so it shares the brand's vertical center.
+                    if (onOpenSettings != null) SettingsIconButton(onOpenSettings)
                 }
                 if (tv) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -242,9 +256,10 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                 }
                 if (notice.isNotEmpty()) Text(notice, style = XViewTypography.hint, color = XViewColors.warning)
                 if (refreshError.isNotEmpty()) Text(refreshError, style = XViewTypography.hint, color = XViewColors.warning)
+                Box(Modifier.weight(1f)) {
                 PullRefreshLayout(refreshing = refreshing,
                     atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 },
-                    onRefresh = requestRefresh, modifier = Modifier.weight(1f)) {
+                    onRefresh = requestRefresh, modifier = Modifier.fillMaxSize()) {
                     val columns = if (compact) GridCells.Fixed(2) else GridCells.Adaptive(240.dp)
                     val contentPadding = when {
                         compact -> PaddingValues(top = 4.dp, bottom = 20.dp)
@@ -294,6 +309,15 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                             }
                         }
                     }
+                }
+                // Slim, non-blocking sync strip while a cached page silently revalidates.
+                if (syncing && !initialLoading && !refreshing) {
+                    Row(Modifier.align(Alignment.TopCenter).padding(top = 6.dp)
+                        .background(Panel, XViewShapes.pill).padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        LoadingIndicator(label = ui(UiR.string.refreshing))
+                    }
+                }
                 }
             }
             if (tv) Text(ui(UiR.string.nav_hint), style = XViewTypography.hint, color = Muted, modifier = Modifier.padding(top = 8.dp))

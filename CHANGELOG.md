@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.5 — 2027-01-01
+
+- Like/unlike end to end: parse engagement counters, discover Favorite/Unfavorite web mutations dynamically and update likes optimistically across cards, phone overlay and TV toolbar.
+- Multi-dimensional video filters (duration, orientation, GIF, originals, sort), auto-fill for narrow filters, Latest/Top search ordering and persisted local search history.
+- Auto-next countdown, loop-one/stop-at-end modes, dynamic playback queue, HLS-to-MP4 fallback with retry, account-scoped resume positions, shared ExoPlayer and persistent playback/quality/speed/filter preferences.
+- New phone immersive player with fully self-drawn controls (custom progress bar, centre play/pause, swipe-to-switch videos, blank-tap panel dismissal) and refreshed TV overlay; native Media3 controls disabled on both.
+- Typography and spacing system: three-tier text grays, explicit type scale, capsule controls, tighter phone two-column layout, grouped settings, lighter skeletons and cached page feeds with stale-while-revalidate refresh intervals.
+- Faster startup and scrolling: public web protocol snapshot cache, memory/disk image cache with sampling and in-flight de-duplication, bounded concurrent translation, progressive first page, no home-tree teardown when backgrounding or opening in-app settings pages.
+
 ## 1.0.4 — 2026-12-13
 
 - Fix the Following feed showing only one video: parse the current nested post entries and keep only video posts in the page window.

@@ -53,7 +53,8 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
     language: String, onMediaVisibility: (Boolean) -> Unit,
     image: @Composable (String?, Modifier, Int) -> Unit,
     media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
-    accountKey: String = "", engagement: PostEngagement? = null) {
+    accountKey: String = "", engagement: PostEngagement? = null,
+    onOpenSettings: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val compact = LocalConfiguration.current.screenWidthDp < 600
     val scope = rememberCoroutineScope()
@@ -263,7 +264,8 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
                     }
                 }, image = image, media = playerMedia, actions = actions,
                 likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
-                notice = likeNotice, cache = feedCache, cacheKey = "author:${opened.id}")
+                notice = likeNotice, cache = feedCache, cacheKey = "author:${opened.id}",
+                onOpenSettings = onOpenSettings)
         }
         return
     }
@@ -272,8 +274,8 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
         page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, playerMedia,
             cache = authorCache, feedCache = feedCache, cacheKey = "following",
             actions = actions, likeStates = likeOverrides, likePending = likePending.keys.toSet(),
-            onToggleLike = toggleLike, notice = likeNotice)
-        page == LibraryPage.SEARCH && submitted.isEmpty() -> LibraryFrame(title, navigation) { Text(ui(UiR.string.search_intro), color = Muted) }
+            onToggleLike = toggleLike, notice = likeNotice, onOpenSettings = onOpenSettings)
+        page == LibraryPage.SEARCH && submitted.isEmpty() -> LibraryFrame(title, navigation, onOpenSettings) { Text(ui(UiR.string.search_intro), color = Muted) }
         else -> {
             val repository = remember(home, library, page, submitted, searchSort) {
                 val destination = page
@@ -298,7 +300,7 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
                     title = title, header = navigation, initialFocus = if (page == LibraryPage.SEARCH && submitted.isNotEmpty()) searchActionFocus else navFocus.getValue(page),
                     image = image, media = playerMedia, actions = actions,
                     likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
-                    notice = likeNotice, cache = feedCache, cacheKey = pageCacheKey)
+                    notice = likeNotice, cache = feedCache, cacheKey = pageCacheKey, onOpenSettings = onOpenSettings)
             }
         }
     }
@@ -322,18 +324,20 @@ private fun SearchToggle(label: String, selected: Boolean, compact: Boolean, onC
 }
 
 @Composable
-private fun LibraryFrame(title: String, navigation: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun LibraryFrame(title: String, navigation: @Composable () -> Unit, onOpenSettings: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit) {
     val ui = rememberStrings()
     val tv = isTelevision()
     val compact = LocalConfiguration.current.screenWidthDp < 600
     Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal = if (compact) 12.dp else 36.dp, vertical = if (compact) 8.dp else 14.dp)) {
         // Brand and navigation form one group; page content sits below it.
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
-            Row(Modifier.fillMaxWidth().padding(end = 96.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(ui(UiR.string.app_title), style = XViewTypography.screenBrand, color = XViewColors.text)
                 Text(title, style = XViewTypography.hint, color = Muted, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (!tv && onOpenSettings != null) SettingsIconButton(onOpenSettings)
             }
             navigation()
         }
@@ -348,7 +352,8 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
     image: @Composable (String?, Modifier, Int) -> Unit, media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
     cache: FeedCache<AuthorSnapshot>? = null, feedCache: FeedCache<FeedSnapshot>? = null, cacheKey: String? = null,
     actions: PlayerActions = PlayerActions(), likeStates: Map<String, Boolean> = emptyMap(),
-    likePending: Set<String> = emptySet(), onToggleLike: (Post) -> Unit = {}, notice: String = "") {
+    likePending: Set<String> = emptySet(), onToggleLike: (Post) -> Unit = {}, notice: String = "",
+    onOpenSettings: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val compact = LocalConfiguration.current.screenWidthDp < 600
     val restored = remember(library, cacheKey) { cacheKey?.let { cache?.get(it) } }
@@ -405,8 +410,8 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
                 }
             }, image = image, media = { p, q, back, more, playerActions -> media(p, q, back, more, playerActions) },
             actions = actions, likeStates = likeStates, likePending = likePending, onToggleLike = onToggleLike,
-            notice = notice, cache = feedCache, cacheKey = "author:${author.id}")
-    } else LibraryFrame(ui(UiR.string.following_list), navigation) {
+            notice = notice, cache = feedCache, cacheKey = "author:${author.id}", onOpenSettings = onOpenSettings)
+    } else LibraryFrame(ui(UiR.string.following_list), navigation, onOpenSettings) {
         Text(ui(UiR.string.following_intro), style = XViewTypography.body, color = XViewColors.textSecondary)
         var authorFilter by rememberSaveable { mutableStateOf("") }
         val filtered = remember(authors, authorFilter) {

@@ -127,9 +127,8 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE repost saved session load\n") })
                 val vault = SessionVault(targetContext).load() ?: error("No saved session")
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE repost session loaded\n") })
-                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username) { evidence ->
-                    sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") })
-                }
+                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username,
+                    onEvidence = { evidence -> sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") }) })
                 try {
                     val request = io.github.tancan1998.xviewtv.core.model.TimelineRequest(limit = 40)
                     val creators = client.following(request).items
@@ -158,9 +157,8 @@ class PlaybackComponentInstrumentation : Instrumentation() {
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE loading saved session\n") })
                 val vault = SessionVault(targetContext).load() ?: error("No saved session")
                 sendStatus(0, Bundle().apply { putString("stream", "STAGE saved session loaded\n") })
-                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username) { evidence ->
-                    sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") })
-                }
+                val client = io.github.tancan1998.xviewtv.core.network.XWebClient(AppPreferences(targetContext).readProxy(), vault.session, vault.account.id, vault.account.username,
+                    onEvidence = { evidence -> sendStatus(0, Bundle().apply { putString("stream", "HTTP $evidence\n") }) })
                 try {
                     val request = io.github.tancan1998.xviewtv.core.model.TimelineRequest(limit = 20)
                     val search = client.searchVideos("nature", request)

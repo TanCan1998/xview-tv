@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -37,7 +39,7 @@ private enum class Destination { HOME, ACCOUNTS, LOGIN, PROXY, SETTINGS }
 @Composable
 internal fun AppShell(
     registerMenuHandler: ((() -> Boolean)?) -> Unit,
-    home: @Composable (WebAccount, io.github.tancan1998.xviewtv.core.network.ProxyConfig) -> Unit,
+    home: @Composable (WebAccount, io.github.tancan1998.xviewtv.core.network.ProxyConfig, (() -> Unit)?) -> Unit,
 ) {
     val mediaOverlay = remember { mutableStateOf(false) }
     val ui = rememberStrings()
@@ -128,10 +130,12 @@ internal fun AppShell(
             true
         } else false
     }) {
-        pageState.SaveableStateProvider(destination.name) {
-            when (destination) {
-                Destination.HOME -> CompositionLocalProvider(LocalMediaOverlay provides mediaOverlay,
-                    LocalTvHomeFocusRegistry provides homeRegistry) {
+        Box(Modifier.fillMaxSize()) {
+            // The home/account tree stays composed while in-app pages (settings, accounts, login,
+            // proxy) are open or while the app is backgrounded: XWebClient, MediaImages, FeedCache
+            // and scroll positions survive, so returning is instant with no skeleton reload.
+            CompositionLocalProvider(LocalMediaOverlay provides mediaOverlay,
+                LocalTvHomeFocusRegistry provides homeRegistry) {
                     Box(Modifier.fillMaxSize().focusRequester(homeFocus).focusGroup()) {
                         if (restoring) DetailPage(ui(UiR.string.app_title), ui(UiR.string.restoring)) {
                             LoadingIndicator(label = ui(UiR.string.restoring)); MediaSkeleton()
@@ -149,115 +153,128 @@ internal fun AppShell(
                                     ) { Text(ui(UiR.string.settings)) }
                                 }
                             }
-                        } else home(currentAccount, proxy)
+                        } else home(currentAccount, proxy, if (tv) null else { { go(Destination.SETTINGS) } })
                     }
-                }
-                Destination.ACCOUNTS -> AccountsPage(account, pageFocus, onAccount = {
-                    if (it?.id != account?.id) { homeRegistry.last = null; pageState.removeState(Destination.HOME.name) }
-                    account = it
-                    restoreFailed = false
-                }, add = { go(Destination.LOGIN) }, back = back)
-                Destination.LOGIN -> LoginPage(proxy, pageFocus, account, onAccount = {
-                    if (it?.id != account?.id) { homeRegistry.last = null; pageState.removeState(Destination.HOME.name) }
-                    account = it
-                    restoreFailed = false
-                }, back = back)
-                Destination.PROXY -> ProxyPage(proxy, initialFocus = pageFocus, onSave = { candidate ->
-                    scope.launch {
-                        val saved = withContext(Dispatchers.IO) { preferences.saveProxy(candidate) }
-                        if (saved) { proxy = candidate; message = ui(UiR.string.proxy_applied) }
-                        else message = ui(UiR.string.save_failed)
-                    }
-                }, saveMessage = message)
-                Destination.SETTINGS -> DetailPage(ui(UiR.string.settings), ui(UiR.string.settings_subtitle)) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                        // Quick entries stay 10dp apart and 20dp from the first settings card below.
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            XButton(onClick = { go(Destination.ACCOUNTS) },
-                                modifier = Modifier.focusRequester(pageFocus).heightIn(min = 46.dp),
-                                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
-                                Text(ui(UiR.string.account_link, account?.let { "@${it.username}" } ?: ui(UiR.string.not_signed)),
-                                    style = XViewTypography.navLabel)
+            }
+            if (destination != Destination.HOME) {
+                // Opaque page above the still-composed home tree; the tap sink stops touches from
+                // falling through to hidden home controls.
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    .pointerInput(Unit) { detectTapGestures { } }) {
+                    pageState.SaveableStateProvider(destination.name) {
+                        when (destination) {
+                        Destination.ACCOUNTS -> AccountsPage(account, pageFocus, onAccount = {
+                            if (it?.id != account?.id) { homeRegistry.last = null; pageState.removeState(Destination.HOME.name) }
+                            account = it
+                            restoreFailed = false
+                        }, add = { go(Destination.LOGIN) }, back = back)
+                        Destination.LOGIN -> LoginPage(proxy, pageFocus, account, onAccount = {
+                            if (it?.id != account?.id) { homeRegistry.last = null; pageState.removeState(Destination.HOME.name) }
+                            account = it
+                            restoreFailed = false
+                        }, back = back)
+                        Destination.PROXY -> ProxyPage(proxy, initialFocus = pageFocus, onSave = { candidate ->
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) { preferences.saveProxy(candidate) }
+                                if (saved) { proxy = candidate; message = ui(UiR.string.proxy_applied) }
+                                else message = ui(UiR.string.save_failed)
                             }
-                            XButton(onClick = { go(Destination.PROXY) },
-                                modifier = Modifier.heightIn(min = 46.dp),
-                                shape = ButtonDefaults.shape(shape = XViewShapes.pill),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
-                                Text(ui(UiR.string.network_link, ui(when (proxy.mode) { io.github.tancan1998.xviewtv.core.network.ProxyMode.DIRECT -> UiR.string.direct; io.github.tancan1998.xviewtv.core.network.ProxyMode.HTTP -> UiR.string.http_proxy; io.github.tancan1998.xviewtv.core.network.ProxyMode.SOCKS5 -> UiR.string.socks_proxy })),
-                                    style = XViewTypography.navLabel)
+                        }, saveMessage = message)
+                        Destination.SETTINGS -> DetailPage(ui(UiR.string.settings), ui(UiR.string.settings_subtitle)) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                                // Quick entries stay 10dp apart and 20dp from the first settings card below.
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    XButton(onClick = { go(Destination.ACCOUNTS) },
+                                        modifier = Modifier.focusRequester(pageFocus).heightIn(min = 46.dp),
+                                        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                                        Text(ui(UiR.string.account_link, account?.let { "@${it.username}" } ?: ui(UiR.string.not_signed)),
+                                            style = XViewTypography.navLabel)
+                                    }
+                                    XButton(onClick = { go(Destination.PROXY) },
+                                        modifier = Modifier.heightIn(min = 46.dp),
+                                        shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                                        Text(ui(UiR.string.network_link, ui(when (proxy.mode) { io.github.tancan1998.xviewtv.core.network.ProxyMode.DIRECT -> UiR.string.direct; io.github.tancan1998.xviewtv.core.network.ProxyMode.HTTP -> UiR.string.http_proxy; io.github.tancan1998.xviewtv.core.network.ProxyMode.SOCKS5 -> UiR.string.socks_proxy })),
+                                            style = XViewTypography.navLabel)
+                                    }
+                                }
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                                    SettingsSection(ui(UiR.string.language)) {
+                                        val languages = context.resources.getStringArray(UiR.array.supported_language_tags).toList()
+                                        val labels = context.resources.getStringArray(UiR.array.supported_language_labels)
+                                        ChoiceRow(languages, language, label = { labels[languages.indexOf(it)] }) { value -> scope.launch {
+                                            if (withContext(Dispatchers.IO) { preferences.saveLanguage(value) }) language = value
+                                            else message = ui(UiR.string.save_failed)
+                                        } }
+                                    }
+                                    SettingsSection(ui(UiR.string.playback)) {
+                                        SettingGroup(ui(UiR.string.seek_back)) {
+                                            ChoiceRow(PlaybackPolicy.seekChoices, seekBack,
+                                                label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
+                                                if (withContext(Dispatchers.IO) { preferences.saveSeek(value, seekForward) }) seekBack = value
+                                                else message = ui(UiR.string.save_failed)
+                                            } }
+                                        }
+                                        SettingGroup(ui(UiR.string.seek_forward)) {
+                                            ChoiceRow(PlaybackPolicy.seekChoices, seekForward,
+                                                label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
+                                                if (withContext(Dispatchers.IO) { preferences.saveSeek(seekBack, value) }) seekForward = value
+                                                else message = ui(UiR.string.save_failed)
+                                            } }
+                                        }
+                                        SettingGroup(ui(UiR.string.end_behavior)) {
+                                            ChoiceRow(EndBehavior.entries.toList(), endBehavior, label = { value -> ui(when (value) {
+                                                EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
+                                                EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
+                                                EndBehavior.STOP -> UiR.string.end_behavior_stop
+                                            }) }) { value -> scope.launch {
+                                                if (withContext(Dispatchers.IO) { preferences.saveEndBehavior(value) }) endBehavior = value
+                                                else message = ui(UiR.string.save_failed)
+                                            } }
+                                        }
+                                        SettingGroup(ui(UiR.string.default_speed)) {
+                                            ChoiceRow(PlaybackPolicy.speeds, playbackSpeed, label = { speedText(it) }) { value -> scope.launch {
+                                                if (withContext(Dispatchers.IO) { preferences.savePlaybackSpeed(value) }) playbackSpeed = value
+                                                else message = ui(UiR.string.save_failed)
+                                            } }
+                                        }
+                                        SettingGroup(ui(UiR.string.default_quality)) {
+                                            ChoiceRow(QualityPreference.entries.toList(), qualityPreference, label = { value -> ui(when (value) {
+                                                QualityPreference.AUTO -> UiR.string.quality_auto
+                                                QualityPreference.HIGHEST -> UiR.string.quality_highest
+                                                QualityPreference.DATA_SAVER -> UiR.string.quality_data_saver
+                                            }) }) { value -> scope.launch {
+                                                if (withContext(Dispatchers.IO) { preferences.saveQualityPreference(value) }) qualityPreference = value
+                                                else message = ui(UiR.string.save_failed)
+                                            } }
+                                        }
+                                        SettingGroup(ui(UiR.string.hardware)) {
+                                            Text(ui(UiR.string.hold_hint), style = XViewTypography.hint, color = XViewColors.muted)
+                                        }
+                                    }
+                                }
+                                Text(ui(UiR.string.about), style = XViewTypography.hint, color = XViewColors.muted)
+                                if (message.isNotEmpty()) Text(message, style = XViewTypography.body, color = MaterialTheme.colorScheme.primary)
+                                XButton(onClick = back,
+                                    shape = ButtonDefaults.shape(shape = XViewShapes.pill),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
+                                    Text(ui(UiR.string.back_home), style = XViewTypography.navLabel)
+                                }
                             }
                         }
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                            SettingsSection(ui(UiR.string.language)) {
-                                val languages = context.resources.getStringArray(UiR.array.supported_language_tags).toList()
-                                val labels = context.resources.getStringArray(UiR.array.supported_language_labels)
-                                ChoiceRow(languages, language, label = { labels[languages.indexOf(it)] }) { value -> scope.launch {
-                                    if (withContext(Dispatchers.IO) { preferences.saveLanguage(value) }) language = value
-                                    else message = ui(UiR.string.save_failed)
-                                } }
-                            }
-                            SettingsSection(ui(UiR.string.playback)) {
-                                SettingGroup(ui(UiR.string.seek_back)) {
-                                    ChoiceRow(PlaybackPolicy.seekChoices, seekBack,
-                                        label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
-                                        if (withContext(Dispatchers.IO) { preferences.saveSeek(value, seekForward) }) seekBack = value
-                                        else message = ui(UiR.string.save_failed)
-                                    } }
-                                }
-                                SettingGroup(ui(UiR.string.seek_forward)) {
-                                    ChoiceRow(PlaybackPolicy.seekChoices, seekForward,
-                                        label = { ui(UiR.string.seconds, it) }) { value -> scope.launch {
-                                        if (withContext(Dispatchers.IO) { preferences.saveSeek(seekBack, value) }) seekForward = value
-                                        else message = ui(UiR.string.save_failed)
-                                    } }
-                                }
-                                SettingGroup(ui(UiR.string.end_behavior)) {
-                                    ChoiceRow(EndBehavior.entries.toList(), endBehavior, label = { value -> ui(when (value) {
-                                        EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
-                                        EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
-                                        EndBehavior.STOP -> UiR.string.end_behavior_stop
-                                    }) }) { value -> scope.launch {
-                                        if (withContext(Dispatchers.IO) { preferences.saveEndBehavior(value) }) endBehavior = value
-                                        else message = ui(UiR.string.save_failed)
-                                    } }
-                                }
-                                SettingGroup(ui(UiR.string.default_speed)) {
-                                    ChoiceRow(PlaybackPolicy.speeds, playbackSpeed, label = { speedText(it) }) { value -> scope.launch {
-                                        if (withContext(Dispatchers.IO) { preferences.savePlaybackSpeed(value) }) playbackSpeed = value
-                                        else message = ui(UiR.string.save_failed)
-                                    } }
-                                }
-                                SettingGroup(ui(UiR.string.default_quality)) {
-                                    ChoiceRow(QualityPreference.entries.toList(), qualityPreference, label = { value -> ui(when (value) {
-                                        QualityPreference.AUTO -> UiR.string.quality_auto
-                                        QualityPreference.HIGHEST -> UiR.string.quality_highest
-                                        QualityPreference.DATA_SAVER -> UiR.string.quality_data_saver
-                                    }) }) { value -> scope.launch {
-                                        if (withContext(Dispatchers.IO) { preferences.saveQualityPreference(value) }) qualityPreference = value
-                                        else message = ui(UiR.string.save_failed)
-                                    } }
-                                }
-                                SettingGroup(ui(UiR.string.hardware)) {
-                                    Text(ui(UiR.string.hold_hint), style = XViewTypography.hint, color = XViewColors.muted)
-                                }
-                            }
-                        }
-                        Text(ui(UiR.string.about), style = XViewTypography.hint, color = XViewColors.muted)
-                        if (message.isNotEmpty()) Text(message, style = XViewTypography.body, color = MaterialTheme.colorScheme.primary)
-                        XButton(onClick = back,
-                            shape = ButtonDefaults.shape(shape = XViewShapes.pill),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
-                            Text(ui(UiR.string.back_home), style = XViewTypography.navLabel)
+                            else -> Unit
                         }
                     }
                 }
             }
         }
-        if (destination == Destination.HOME && !mediaOverlay.value && (settingsVisible || !tv)) {
+        // TV keeps the MENU-driven floating settings button; phones render the gear inside the
+        // title row so it stays vertically aligned with the XView brand (onOpenSettings callback).
+        if (tv && destination == Destination.HOME && !mediaOverlay.value && settingsVisible) {
             val settingsLabel = ui(UiR.string.settings)
             XButton(onClick = { go(Destination.SETTINGS) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(if (tv) 24.dp else 10.dp).focusRequester(settingsFocus)
+                modifier = Modifier.align(Alignment.TopEnd).padding(24.dp).focusRequester(settingsFocus)
                     .semantics { contentDescription = settingsLabel },
                 shape = ButtonDefaults.shape(shape = XViewShapes.pill),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {

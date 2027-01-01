@@ -222,4 +222,9 @@
 
     <string name="buffering">Buffering…</string>
     <string name="following_count">%1$d of %2$d creators</string>
+
+    <string name="swipe_next_hint">Release for next video</string>
+    <string name="swipe_prev_hint">Release for previous</string>
+    <string name="queue_first">Already at the first video</string>
+    <string name="queue_last">Already at the last video</string>
 </resources>
