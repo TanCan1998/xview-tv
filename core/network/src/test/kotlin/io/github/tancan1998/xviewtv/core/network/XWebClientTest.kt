@@ -58,6 +58,90 @@ class XWebClientTest {
         assertEquals(listOf("old", "fresh"), scenario.queries)
     }
 
+    @Test fun likeMutationPostsDiscoveredQueryIdToSameOriginWithSessionHeaders() = runBlocking {
+        val scenario = EngagementScenario(200)
+        scenario.client.use { client -> assertTrue(client.setLiked("12345", true)) }
+        assertEquals(listOf("old"), scenario.queries)
+        assertEquals("12345", scenario.tweetId)
+        assertTrue(scenario.authenticated)
+    }
+
+    @Test fun unlikeMutationUsesUnfavoriteOperation() = runBlocking {
+        val scenario = EngagementScenario(200, operator = "UnfavoriteTweet")
+        scenario.client.use { client -> assertTrue(client.setLiked("12345", false)) }
+        assertEquals(listOf("old"), scenario.queries)
+        assertEquals("UnfavoriteTweet", scenario.lastOperation)
+    }
+
+    @Test fun likeMutationRefreshesExpiredQueryIdOnce() = runBlocking {
+        val scenario = EngagementScenario(404, 200)
+        scenario.client.use { client -> assertTrue(client.setLiked("12345", true)) }
+        assertEquals(2, scenario.homeLoads)
+        assertEquals(listOf("old", "fresh"), scenario.queries)
+    }
+
+    @Test fun likeMutationReportsSessionRejectionWithoutRefreshingProtocol() = runBlocking {
+        val scenario = EngagementScenario(403, 200)
+        val failure = scenario.client.use { client -> runCatching { client.setLiked("12345", true) }.exceptionOrNull() }
+        assertEquals(403, (failure as WebHttpFailure).status)
+        assertEquals(1, scenario.homeLoads)
+    }
+
+    @Test fun likeMutationReturnsFalseWhenRemoteDoesNotConfirm() = runBlocking {
+        val scenario = EngagementScenario(200, confirm = false)
+        scenario.client.use { client -> assertFalse(client.setLiked("12345", true)) }
+    }
+
+    private class EngagementScenario(private vararg val statuses: Int, private val operator: String = "FavoriteTweet",
+        private val confirm: Boolean = true) {
+        var homeLoads = 0
+        var tweetId: String? = null
+        var authenticated = false
+        var lastOperation: String? = null
+        val queries = mutableListOf<String>()
+        val client = XWebClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val (status, body) = when {
+                path == "/home" -> {
+                    homeLoads++
+                    200 to script(if (homeLoads == 1) "old" else "fresh")
+                }
+                request.url.host == "abs.twimg.com" -> {
+                    assertEquals(null, request.header("Cookie"))
+                    assertEquals(null, request.header("Authorization"))
+                    val id = path.substringAfter("main.").substringBefore('.')
+                    val bearer = "A".repeat(65)
+                    val descriptor = "{queryId:\"$id\",operationName:\"$operator\",metadata:{featureSwitches:[],fieldToggles:[]}}"
+                    200 to "\"$bearer\";$descriptor"
+                }
+                path.endsWith("/$operator") -> {
+                    val id = path.substringBeforeLast('/').substringAfterLast('/')
+                    assertEquals("x.com", request.url.host)
+                    assertEquals("POST", request.method)
+                    authenticated = request.header("Cookie") != null && request.header("x-csrf-token") != null &&
+                        request.header("Authorization") != null
+                    val buffer = Buffer()
+                    requireNotNull(request.body).writeTo(buffer)
+                    val payload = JSONObject(buffer.readUtf8())
+                    assertEquals(id, payload.getString("queryId"))
+                    tweetId = payload.getJSONObject("variables").getString("tweet_id")
+                    queries += id
+                    lastOperation = operator
+                    val code = statuses[minOf(queries.size - 1, statuses.size - 1)]
+                    val key = if (operator == "FavoriteTweet") "favorite_tweet" else "unfavorite_tweet"
+                    val result = if (confirm) "Done" else "NotFound"
+                    val body = if (code == 200) "{\"data\":{\"$key\":\"$result\"}}" else ""
+                    code to body
+                }
+                else -> error("Unexpected test path: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status)
+                .message("Test response").body(body.toResponseBody()).build()
+        }.build(), WebSession.parse("auth_token=synthetic; ct0=synthetic"), "123", null)
+        private fun script(id: String) = "<script src=\"https://abs.twimg.com/responsive-web/client-web/main.$id.js\"></script>"
+    }
+
     private class Scenario(firstStatus: Int, secondStatus: Int, operation: String = "HomeLatestTimeline") {
         var homeLoads = 0
         var refreshedWithoutCache = false

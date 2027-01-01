@@ -28,6 +28,19 @@ class WebProtocolDiscoveryTest {
         assertEquals(mapOf("__relay_internal__pv__enabled" to true, "__relay_internal__pv__disabled" to false), query.providers)
         assertNull(WebProtocolDiscovery.preloadedOperation(html, "followingQuery"))
     }
+    @Test fun discoversRelayMutationDescriptorsWithoutAcceptingQueries() {
+        val js = "params:{id:`mutation-id`,metadata:{},name:`FavoriteTweet`,operationKind:`mutation`,text:null}"
+        val mutation = WebProtocolDiscovery.relayOperation(js, "FavoriteTweet", "mutation")!!
+        assertEquals("mutation-id", mutation.id)
+        assertNull(WebProtocolDiscovery.relayOperation(js, "FavoriteTweet"))
+        assertNull(WebProtocolDiscovery.relayOperation(js.replace("mutation", "subscription"), "FavoriteTweet", "mutation"))
+    }
+    @Test fun engagementOperationsResolveRelatedBundles() {
+        val html = """{1:"bundle.Favorite",2:"bundle.TweetDetail",3:"bundle.Profile",1:"0123456789abcdef",2:"abcdef0123456789",3:"fedcba0123456789"}"""
+        val chunks = WebProtocolDiscovery.operationChunks(html, "FavoriteTweet")
+        assertTrue(chunks.any { it.contains("bundle.Favorite") })
+        assertTrue(WebProtocolDiscovery.operationChunks(html, "UnfavoriteTweet").isNotEmpty())
+    }
     @Test fun rejectsExecutableOrMissingMappings() {
         assertTrue(WebProtocolDiscovery.timelineChunks("99:\"bundle.HomeTimeline/../../x\"").isEmpty())
         assertTrue(WebProtocolDiscovery.timelineChunks("99:\"bundle.HomeTimeline\"").isEmpty())

@@ -100,9 +100,26 @@ object WebTimelineParser {
         val created = details?.optLong("created_at_ms")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
             ?: runCatching { ZonedDateTime.parse(legacy?.optString("created_at").orEmpty(),
                 DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss Z yyyy", Locale.ENGLISH)).toInstant() }.getOrDefault(Instant.EPOCH)
+        val engagement = legacy?.let { EngagementSource(it, details) } ?: EngagementSource(details, null)
         return Post(id, provider, author, text.take(30000), created, media,
             "https://x.com/$handle/status/$id", legacy?.optBoolean("possibly_sensitive") == true,
-            language = legacy?.optString("lang")?.takeIf { it.isNotBlank() })
+            language = legacy?.optString("lang")?.takeIf { it.isNotBlank() },
+            liked = engagement.liked, likeCount = engagement.likeCount,
+            repostCount = engagement.repostCount,
+            viewCount = nonNegativeCount(result.optJSONObject("views")?.opt("count")))
+    }
+
+    /** Legacy fields win; relay tweet details keep the same names when legacy is absent. */
+    private class EngagementSource(private val legacy: JSONObject?, private val details: JSONObject?) {
+        val liked: Boolean = legacy?.optBoolean("favorited") == true || details?.optBoolean("favorited") == true
+        val likeCount: Long? = nonNegativeCount(legacy?.opt("favorite_count")) ?: nonNegativeCount(details?.opt("favorite_count"))
+        val repostCount: Long? = nonNegativeCount(legacy?.opt("retweet_count")) ?: nonNegativeCount(details?.opt("retweet_count"))
+    }
+
+    private fun nonNegativeCount(value: Any?): Long? = when (value) {
+        is Number -> value.toLong().takeIf { it >= 0 }
+        is String -> value.toLongOrNull()?.takeIf { it >= 0 }
+        else -> null
     }
     private fun attachment(m: JSONObject): MediaAttachment? {
         val id = m.optString("id_str"); val image = safeUrl(m.optString("media_url_https")) ?: return null

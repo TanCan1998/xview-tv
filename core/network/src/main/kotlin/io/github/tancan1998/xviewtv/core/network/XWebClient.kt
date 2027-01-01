@@ -16,7 +16,7 @@ import kotlin.coroutines.resumeWithException
 
 /** Account/config scoped; no Activity, global job, cookie jar, response or raw JSON retained. */
 class XWebClient internal constructor(private val http: OkHttpClient, private val session: WebSession,
-    private val accountId: String?, private val onEvidence: ((String) -> Unit)?, private val accountHandle: String? = null) : TimelineRepository, VideoLibrary, PostTranslator, Closeable {
+    private val accountId: String?, private val onEvidence: ((String) -> Unit)?, private val accountHandle: String? = null) : TimelineRepository, VideoLibrary, PostTranslator, PostEngagement, Closeable {
     constructor(config: ProxyConfig, session: WebSession, accountId: String? = null, accountHandle: String? = null,
         onEvidence: ((String) -> Unit)? = null) : this(NetworkPolicy.client(config), session, accountId, onEvidence, accountHandle)
     private val protocolLock = Mutex()
@@ -92,7 +92,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         onEvidence?.invoke("DISCOVERY home loaded operation=$operation")
         val entry = WebProtocolDiscovery.moduleEntry(html)
         if (entry != null) {
-            val found = discoverRelay(html, entry, route)
+            val found = discoverRelay(html, entry, route, operation)
             if (found == null) {
                 discoveryHtml = null
                 throw WebSessionFailure("X 网页协议已变化，无法发现所需接口。")
@@ -115,7 +115,7 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             if (bearer == null) bearer = WEB_BEARER.find(js)?.value
             for (match in Regex("queryId:\\s*\"([A-Za-z0-9_-]+)\",\\s*operationName:\\s*\"([A-Za-z]+)\"").findAll(js)) {
                 val name = match.groupValues[2]
-                if (name !in setOf("HomeLatestTimeline", "SearchTimeline", "Likes", "Following", "UserMedia", "UserTweets")) continue
+                if (name !in QUERY_OPERATIONS && name !in ENGAGEMENT_OPERATIONS) continue
                 val part = js.substring(match.range.first, (match.range.first + 12000).coerceAtMost(js.length)).substringBefore("}}")
                 fun names(key: String) = Regex("$key:\\s*\\[([^]]*)]").find(part)?.groupValues?.get(1)
                     ?.let { Regex("\"([^\"]+)\"").findAll(it).map { m -> m.groupValues[1] }.toList() } ?: emptyList()
@@ -132,8 +132,9 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
         }
         found.copy(bearer = bearer).also { protocols[operation] = it }
     }
-    private suspend fun discoverRelay(html: String, entry: String, route: RelayRoute?): Protocol? = coroutineScope {
-        val name = route?.name ?: "HomeLatestTimelineQuery"
+    private suspend fun discoverRelay(html: String, entry: String, route: RelayRoute?, operation: String): Protocol? = coroutineScope {
+        val kind = if (operation in ENGAGEMENT_OPERATIONS) "mutation" else "query"
+        val name = route?.name ?: if (kind == "mutation") operation else "HomeLatestTimelineQuery"
         suspend fun load(url: String): String = try {
             text(base(url, false).build(), 8L * 1024 * 1024)
         } catch (failure: WebHttpFailure) {
@@ -155,10 +156,10 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             return@coroutineScope WebProtocolDiscovery.preloadedOperation(page, name)
                 ?.let { Protocol(it.id, token, JSONObject(), JSONObject(), it) }
         }
-        var definition = WebProtocolDiscovery.relayOperation(entrySource, name)
+        var definition = WebProtocolDiscovery.relayOperation(entrySource, name, kind)
         for (batch in WebProtocolDiscovery.preloadedModules(html).chunked(6)) {
             if (definition != null) break
-            definition = batch.map { url -> async { WebProtocolDiscovery.relayOperation(load(url), name) } }
+            definition = batch.map { url -> async { WebProtocolDiscovery.relayOperation(load(url), name, kind) } }
                 .awaitAll().firstOrNull { it != null }
         }
         definition?.let { Protocol(it.id, token, JSONObject(), JSONObject(), it) }
@@ -285,6 +286,38 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
             .put("withQuickPromoteEligibilityTweetFields", true).put("withVoice", true).put("withV2Timeline", true)
         return WebTimelineParser.page(query("UserTweets", legacy, webRoute("UserOriginalsTimeline", author.username), relay))
     }
+    /**
+     * Same-origin like mutation. Query ids come from the live web bundles; an expired id triggers
+     * one protocol refresh through readOperation, while 401/403/429 stay explicit failures.
+     */
+    override suspend fun setLiked(postId: String, liked: Boolean): Boolean {
+        require(postId.matches(Regex("[0-9]{1,30}")))
+        val operation = if (liked) "FavoriteTweet" else "UnfavoriteTweet"
+        val variables = JSONObject().put("tweet_id", postId)
+        val raw = readOperation(operation) { protocol ->
+            val url = HttpUrl.Builder().scheme("https").host("x.com")
+                .addPathSegment("i").addPathSegment("api").addPathSegment("graphql")
+                .addPathSegment(protocol.query).addPathSegment(operation).build()
+            val body = JSONObject().put("variables", variables).put("queryId", protocol.query)
+            base(url.toString()).header("Authorization", "Bearer ${protocol.bearer}")
+                .header("x-twitter-client-language", "en")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        }
+        return withContext(Dispatchers.Default) {
+            val json = JSONObject(raw)
+            val errors = json.optJSONArray("errors")
+            if (errors != null && errors.length() > 0) {
+                val codes = errors.objects().map { it.optInt("code") }
+                throw WebSessionFailure(when {
+                    codes.any { it in setOf(88, 420, 429) } -> "X 请求限流，请稍后重试。"
+                    codes.any { it in setOf(32, 89, 215) } -> "X 会话失效，请重新登录。"
+                    else -> "X 接口受限或需要人工验证，请在浏览器确认账号。"
+                })
+            }
+            val key = if (liked) "favorite_tweet" else "unfavorite_tweet"
+            json.optJSONObject("data")?.optString(key)?.equals("Done", true) == true
+        }
+    }
     override suspend fun translate(post: Post, language: String): PostTranslation = translationLock.withLock {
         require(post.id.matches(Regex("[0-9]{1,30}")) && language.matches(Regex("[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?")))
         val key = "${post.id}|$language"
@@ -325,6 +358,8 @@ class XWebClient internal constructor(private val http: OkHttpClient, private va
     }
     companion object {
         private val HANDLE = Regex("[A-Za-z0-9_]{1,30}")
+        private val QUERY_OPERATIONS = setOf("HomeLatestTimeline", "SearchTimeline", "Likes", "Following", "UserMedia", "UserTweets")
+        private val ENGAGEMENT_OPERATIONS = setOf("FavoriteTweet", "UnfavoriteTweet")
         private val WEB_BEARER = Regex("AAAAA[A-Za-z0-9%_-]{60,200}")
         private const val WEB_UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
         private val FALSE_FEATURES = setOf("responsive_web_graphql_exclude_directive_enabled", "responsive_web_enhance_cards_enabled",

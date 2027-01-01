@@ -45,6 +45,34 @@ class WebTimelineParserTest {
     @Test fun restrictedOrUnavailableTweetDoesNotCrash() {
         assertNull(WebTimelineParser.tweet(JSONObject("""{"__typename":"TweetUnavailable"}""")))
     }
+    @Test fun parsesEngagementCountersAndLikedFlag() {
+        val withCounts = JSONObject(tweet)
+        withCounts.getJSONObject("legacy").put("favorited", true).put("favorite_count", 1500)
+            .put("retweet_count", 12).put("views", JSONObject().put("count", "34000"))
+        withCounts.put("views", JSONObject().put("count", "34000"))
+        val post = WebTimelineParser.tweet(withCounts)!!
+        assertTrue(post.liked); assertEquals(1500L, post.likeCount)
+        assertEquals(12L, post.repostCount); assertEquals(34000L, post.viewCount)
+    }
+    @Test fun missingOrMalformedEngagementFallsBackToNull() {
+        val plain = WebTimelineParser.tweet(JSONObject(tweet))!!
+        assertFalse(plain.liked); assertNull(plain.likeCount); assertNull(plain.repostCount); assertNull(plain.viewCount)
+        val malformed = JSONObject(tweet)
+        malformed.getJSONObject("legacy").put("favorite_count", -3).put("retweet_count", "unknown")
+        malformed.put("views", JSONObject().put("count", "1.5"))
+        val parsed = WebTimelineParser.tweet(malformed)!!
+        assertNull(parsed.likeCount); assertNull(parsed.repostCount); assertNull(parsed.viewCount)
+    }
+    @Test fun relayDetailsSupplyEngagementWhenLegacyIsAbsent() {
+        val relay = JSONObject(tweet)
+        val legacy = relay.getJSONObject("legacy")
+        relay.put("media_entities2", legacy.getJSONObject("extended_entities").getJSONArray("media"))
+        relay.put("details", JSONObject().put("full_text", "Relay").put("created_at_ms", 1700000000000L)
+            .put("favorited", true).put("favorite_count", 9).put("retweet_count", 2))
+        legacy.remove("extended_entities"); legacy.remove("full_text")
+        val post = WebTimelineParser.tweet(relay)!!
+        assertTrue(post.liked); assertEquals(9L, post.likeCount); assertEquals(2L, post.repostCount)
+    }
     @Test fun rejectsUntrustedMediaOrigins() {
         assertNull(WebTimelineParser.safeUrl("https://video.twimg.com.evil.test/a"))
         assertNull(WebTimelineParser.safeUrl("https://secret@pbs.twimg.com/a"))

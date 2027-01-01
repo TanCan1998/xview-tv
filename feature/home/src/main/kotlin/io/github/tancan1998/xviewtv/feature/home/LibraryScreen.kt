@@ -31,6 +31,8 @@ import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import io.github.tancan1998.xviewtv.core.domain.*
 import io.github.tancan1998.xviewtv.core.model.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class LibraryPage { HOME, SEARCH, LIKES, FOLLOWING }
 
@@ -38,8 +40,46 @@ private enum class LibraryPage { HOME, SEARCH, LIKES, FOLLOWING }
 @Composable
 fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: PostTranslator,
     language: String, onMediaVisibility: (Boolean) -> Unit,
-    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit) -> Unit) {
+    image: @Composable (String?, Modifier) -> Unit,
+    media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
+    accountKey: String = "", engagement: PostEngagement? = null) {
     val ui = rememberStrings()
+    val scope = rememberCoroutineScope()
+    // Account-scoped optimistic like table; keyed by account so switching starts clean.
+    val likeOverrides = remember(accountKey) { mutableStateMapOf<String, Boolean>() }
+    val likePending = remember(accountKey) { mutableStateMapOf<String, Boolean>() }
+    var likeNotice by remember(accountKey) { mutableStateOf("") }
+    LaunchedEffect(likeNotice) { if (likeNotice.isNotEmpty()) { delay(2600); likeNotice = "" } }
+    val toggleLike: (Post) -> Unit = { post ->
+        if (engagement != null && !likePending.containsKey(post.id)) {
+            val target = !LikePolicy.state(post, likeOverrides).liked
+            val previous = likeOverrides[post.id]
+            likeOverrides[post.id] = target
+            likePending[post.id] = true
+            scope.launch {
+                val confirmed = try {
+                    engagement.setLiked(post.id, target)
+                } catch (cancelled: CancellationException) {
+                    likePending.remove(post.id); throw cancelled
+                } catch (_: Exception) { false }
+                likePending.remove(post.id)
+                if (!confirmed) {
+                    if (previous == null) likeOverrides.remove(post.id) else likeOverrides[post.id] = previous
+                    likeNotice = ui(UiR.string.like_failed)
+                }
+            }
+        }
+    }
+    var openedAuthor by remember(accountKey) { mutableStateOf<Author?>(null) }
+    val actions = PlayerActions(
+        likeStates = likeOverrides,
+        likePending = likePending.keys.toSet(),
+        toggleLike = toggleLike,
+        openAuthor = { openedAuthor = it },
+    )
+    val playerMedia: @Composable (Post, List<Post>, () -> Unit, () -> Unit) -> Unit = { post, queue, back, more ->
+        media(post, queue, back, more, actions)
+    }
     var page by rememberSaveable { mutableStateOf(LibraryPage.HOME) }
     var draft by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -118,9 +158,24 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
         LibraryPage.LIKES -> UiR.string.liked_videos
         LibraryPage.FOLLOWING -> UiR.string.following_list
     })
+    val opened = openedAuthor
+    if (opened != null) {
+        val repository = remember(library, opened.id) { object : TimelineRepository {
+            override suspend fun getTimeline(request: TimelineRequest) = library.authorVideos(opened, request)
+        } }
+        key(repository) {
+            HomeScreen(repository, translator, language, onMediaVisibility,
+                title = ui(UiR.string.author_videos, opened.displayName), header = {
+                    XButton(onClick = { openedAuthor = null }) { Text(ui(UiR.string.back_following)) }
+                }, image = image, media = playerMedia, actions = actions,
+                likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
+                notice = likeNotice)
+        }
+        return
+    }
     stateHolder.SaveableStateProvider(page.name) {
     when {
-        page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, media)
+        page == LibraryPage.FOLLOWING -> FollowingScreen(library, translator, language, onMediaVisibility, navigation, image, playerMedia)
         page == LibraryPage.SEARCH && submitted.isEmpty() -> LibraryFrame(title, navigation) { Text(ui(UiR.string.search_intro), color = Muted) }
         else -> {
             val repository = remember(home, library, page, submitted) {
@@ -137,7 +192,9 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
             key(repository) {
                 HomeScreen(repository, translator, language, onMediaVisibility,
                     title = title, header = navigation, initialFocus = if (page == LibraryPage.SEARCH && submitted.isNotEmpty()) searchActionFocus else navFocus.getValue(page),
-                    image = image, media = media)
+                    image = image, media = playerMedia, actions = actions,
+                    likeStates = likeOverrides, likePending = likePending.keys.toSet(), onToggleLike = toggleLike,
+                    notice = likeNotice)
             }
         }
     }
@@ -158,7 +215,7 @@ private fun LibraryFrame(title: String, navigation: @Composable () -> Unit, cont
 @Composable
 private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, language: String,
     onMediaVisibility: (Boolean) -> Unit, navigation: @Composable () -> Unit,
-    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit) -> Unit) {
+    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit) {
     val ui = rememberStrings()
     var authors by remember(library) { mutableStateOf<List<Author>>(emptyList()) }
     var cursor by remember(library) { mutableStateOf<String?>(null) }
@@ -202,7 +259,7 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         HomeScreen(repository, translator, language, onMediaVisibility,
             title = ui(UiR.string.author_videos, author.displayName), header = {
                 XButton(onClick = { selectedAuthorId = selected?.id; selected = null }) { Text(ui(UiR.string.back_following)) }
-            }, image = image, media = media)
+            }, image = image, media = { p, q, back, more -> media(p, q, back, more, PlayerActions()) })
     } else LibraryFrame(ui(UiR.string.following_list), navigation) {
         Text(ui(UiR.string.following_intro), color = Muted)
         PullRefreshLayout(refreshing = loading && authors.isEmpty(),

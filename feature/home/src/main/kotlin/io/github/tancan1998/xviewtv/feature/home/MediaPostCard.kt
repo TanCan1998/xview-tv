@@ -28,8 +28,10 @@ internal val Muted: Color @Composable get() = XViewColors.muted
 
 @Composable
 internal fun MediaPostCard(post: Post, translator: PostTranslator, language: String, visible: Boolean,
-    image: @Composable (String?, Modifier) -> Unit, modifier: Modifier, onClick: () -> Unit) {
+    image: @Composable (String?, Modifier) -> Unit, modifier: Modifier, onClick: () -> Unit,
+    likeState: LikeState = LikeState.of(post), likePending: Boolean = false, onToggleLike: (() -> Unit)? = null) {
     val ui = rememberStrings()
+    val tv = isTelevision()
     var translation by remember(post.id, language) { mutableStateOf<PostTranslation?>(null) }
     var failed by remember(post.id, language) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
@@ -70,6 +72,20 @@ internal fun MediaPostCard(post: Post, translator: PostTranslator, language: Str
                     Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), color = XViewColors.text)
                     if (translation != null) Text(ui(UiR.string.translated), style = MaterialTheme.typography.labelSmall, color = Accent)
+                    if (tv || onToggleLike == null) {
+                        Text(likeSummary(likeState), style = MaterialTheme.typography.labelSmall,
+                            color = if (likeState.liked) XViewColors.like else XViewColors.muted)
+                    } else {
+                        // Phone only: nested touch target never opens the player.
+                        XButton(onClick = { onToggleLike() }, enabled = !likePending,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.colors(containerColor = XViewColors.transparent,
+                                contentColor = if (likeState.liked) XViewColors.like else XViewColors.muted,
+                                focusedContainerColor = XViewColors.focused, focusedContentColor = XViewColors.like,
+                                disabledContainerColor = XViewColors.transparent, disabledContentColor = XViewColors.outline)) {
+                            Text(likeSummary(likeState), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
                 Text(translation?.text ?: post.text.ifBlank { ui(UiR.string.view_media) }, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = XViewColors.muted)
@@ -77,6 +93,9 @@ internal fun MediaPostCard(post: Post, translator: PostTranslator, language: Str
         }
     }
 }
+
+internal fun likeSummary(state: LikeState): String =
+    "${if (state.liked) "\u2665" else "\u2661"}${state.likeCount?.let { " $it" } ?: ""}"
 
 @Composable
 private fun Badge(text: String, modifier: Modifier = Modifier) {

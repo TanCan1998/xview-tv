@@ -50,7 +50,8 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             client?.let { web ->
                 LibraryScreen(web, web, web, lang, onMediaVisibility = { mediaOverlay?.value = it },
                     image = { url, modifier -> RemoteImage(images, url, modifier) },
-                    media = { post, queue, back -> MediaViewer(post, queue, proxy, back) })
+                    media = { post, queue, back, more, actions -> MediaViewer(post, queue, proxy, back, more, actions) },
+                    accountKey = account.id, engagement = web)
             } ?: DetailPage(ui(UiR.string.app_title), ui(if (error) UiR.string.restore_failed else UiR.string.restoring)) {
                 if (error) {
                     XButton(onClick = { restoreAttempt++ }) { Text(ui(UiR.string.vault_retry)) }

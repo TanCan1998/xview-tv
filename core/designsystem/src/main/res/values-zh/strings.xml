@@ -163,4 +163,7 @@
     <string name="account_remove">移除</string>
     <string name="account_remove_confirm">从本机移除 @%1$s？其他已保存账号将保留。</string>
     <string name="account_switched">账号已切换，返回首页后加载该账号内容。</string>
+    <string name="like_failed">点赞失败，请稍后重试。</string>
+    <string name="like_label">点赞</string>
+    <string name="liked_label">已点赞</string>
 </resources>

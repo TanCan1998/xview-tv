@@ -27,7 +27,8 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun TvPlayerSurface(player: Player, title: String, position: Long, duration: Long,
     rewind: Int, forward: Int, back: () -> Unit, previous: (() -> Unit)?, next: (() -> Unit)?,
-    qualities: @Composable () -> Unit, surface: @Composable () -> Unit) {
+    qualities: @Composable () -> Unit, surface: @Composable () -> Unit,
+    likeLabel: String = "", likeEnabled: Boolean = false, onToggleLike: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val focusManager = LocalFocusManager.current
     var visible by remember { mutableStateOf(false) }
@@ -79,6 +80,9 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                 rate = rates.firstOrNull { it > rate } ?: rates.first()
                 player.setPlaybackSpeed(rate)
             })
+            if (likeLabel.isNotEmpty() && onToggleLike != null) {
+                TvControl(likeLabel, enabled = likeEnabled, compact = true, click = onToggleLike)
+            }
         }
     Box(Modifier.weight(1f).fillMaxWidth().background(XViewColors.player)
         .onFocusChanged { videoFocused = it.hasFocus }.focusGroup().onPreviewKeyEvent { event ->

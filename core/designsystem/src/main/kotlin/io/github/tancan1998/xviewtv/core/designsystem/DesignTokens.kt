@@ -21,6 +21,9 @@ object XViewColors {
     val player: Color @Composable get() = colorResource(R.color.xview_player_background)
     val scrim: Color @Composable get() = colorResource(R.color.xview_scrim)
     val transparent: Color @Composable get() = colorResource(R.color.xview_transparent)
+    val like: Color @Composable get() = colorResource(R.color.xview_like)
+    val success: Color @Composable get() = colorResource(R.color.xview_success)
+    val warning: Color @Composable get() = colorResource(R.color.xview_warning)
 }
 object XViewShapes {
     val small: RoundedCornerShape @Composable get() = RoundedCornerShape(dimensionResource(R.dimen.corner_small))

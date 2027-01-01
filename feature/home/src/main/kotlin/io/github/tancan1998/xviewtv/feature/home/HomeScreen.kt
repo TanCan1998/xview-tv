@@ -27,7 +27,11 @@ import kotlinx.coroutines.flow.collectLatest
 fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, language: String, onMediaVisibility: (Boolean) -> Unit = {},
     title: String? = null, header: @Composable () -> Unit = {}, secondaryHeader: @Composable () -> Unit = {},
     initialFocus: FocusRequester? = null,
-    image: @Composable (String?, Modifier) -> Unit, media: @Composable (Post, List<Post>, () -> Unit) -> Unit) {
+    image: @Composable (String?, Modifier) -> Unit,
+    media: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit,
+    actions: PlayerActions = PlayerActions(),
+    likeStates: Map<String, Boolean> = emptyMap(), likePending: Set<String> = emptySet(),
+    onToggleLike: (Post) -> Unit = {}, notice: String = "") {
     val ui = rememberStrings()
     val tv = isTelevision()
     val compact = LocalConfiguration.current.screenWidthDp < 600
@@ -100,6 +104,7 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                 Text(ui(UiR.string.latest), style = MaterialTheme.typography.titleMedium, color = XViewColors.text, modifier = Modifier.weight(1f))
                 Text(ui(UiR.string.feed_count, visible.size, language), style = MaterialTheme.typography.labelSmall, color = Muted)
             }
+            if (notice.isNotEmpty()) Text(notice, style = MaterialTheme.typography.labelSmall, color = XViewColors.warning)
             PullRefreshLayout(refreshing = loading && posts.isEmpty(),
                 atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 },
                 onRefresh = { if (!loading) { reset = true; pageRequest++ } }, modifier = Modifier.weight(1f)) {
@@ -114,7 +119,10 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                         if (restoreId == post.id && selected == null) { if (tv) focus.requestFocus(); restoreId = null }
                     }
                     MediaPostCard(post, translator, language, selected == null && post.id in visibleIds, image,
-                        Modifier.focusRequester(focus)) { selected = post; onMediaVisibility(true) }
+                        Modifier.focusRequester(focus), likeState = LikePolicy.state(post, likeStates),
+                        likePending = post.id in likePending, onToggleLike = { onToggleLike(post) }) {
+                        selected = post; onMediaVisibility(true)
+                    }
                 }
                 item(key = "pagination", span = { GridItemSpan(maxLineSpan) }) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center,
@@ -131,6 +139,9 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
             }
             if (tv) Text(ui(UiR.string.nav_hint), style = MaterialTheme.typography.labelSmall, color = Muted)
         }
-        selected?.let { post -> media(post, visible) { restoreId = post.id; selected = null; onMediaVisibility(false) } }
+        selected?.let { post ->
+            media(post, visible, { restoreId = post.id; selected = null; onMediaVisibility(false) },
+                { if (!loading && hasMore) pageRequest++ }, actions)
+        }
     }
 }

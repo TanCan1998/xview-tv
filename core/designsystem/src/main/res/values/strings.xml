@@ -163,4 +163,7 @@
     <string name="account_remove">Remove</string>
     <string name="account_remove_confirm">Remove @%1$s from this device? Other saved accounts remain available.</string>
     <string name="account_switched">Account switched. Return home to load this account.</string>
+    <string name="like_failed">Could not update like. Please try again.</string>
+    <string name="like_label">Like</string>
+    <string name="liked_label">Liked</string>
 </resources>

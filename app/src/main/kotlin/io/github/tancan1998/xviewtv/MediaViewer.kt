@@ -30,11 +30,14 @@ import io.github.tancan1998.xviewtv.core.network.*
 import io.github.tancan1998.xviewtv.core.domain.*
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
+import io.github.tancan1998.xviewtv.feature.home.PlayerActions
+import io.github.tancan1998.xviewtv.feature.home.likeSummary
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, back: () -> Unit) {
+internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, back: () -> Unit,
+    onQueueLow: () -> Unit = {}, actions: PlayerActions = PlayerActions()) {
     val ui = rememberStrings()
     val queue = remember(post.id) { PlaybackPolicy.queue(posts.ifEmpty { listOf(post) }) }
     var index by rememberSaveable(post.id) { mutableIntStateOf(queue.indexOfFirst { it.post.id == post.id }.coerceAtLeast(0)) }
@@ -53,7 +56,10 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
         if (entry != null && attachment != null && attachment !is Photo) key(entry.post.id, attachment.id, config) {
             OpenSourcePlayer(attachment, config, preferences.seekBack(), preferences.seekForward(),
                 tvTitle = ui(UiR.string.player_queue, entry.post.author.username, index + 1, queue.size),
-                onBack = back, onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } })
+                onBack = back, onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } },
+                likeState = LikePolicy.state(entry.post, actions.likeStates),
+                likePending = actions.likePending.contains(entry.post.id),
+                onToggleLike = { actions.toggleLike(entry.post) })
         }
         return
     }
@@ -67,6 +73,12 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
             XButton(onClick = back, modifier = Modifier.focusRequester(exit)) { Text(ui(UiR.string.back_feed)) }
             XButton(onClick = { previous?.let { index = it } }, enabled = previous != null) { Text(ui(UiR.string.previous_video)) }
             XButton(onClick = { next?.let { index = it } }, enabled = next != null) { Text(ui(UiR.string.next_video)) }
+            entry?.post?.let { post ->
+                val likeState = LikePolicy.state(post, actions.likeStates)
+                XButton(onClick = { actions.toggleLike(post) }, enabled = !actions.likePending.contains(post.id)) {
+                    Text(likeSummary(likeState), color = if (likeState.liked) XViewColors.like else XViewColors.text)
+                }
+            }
         }
         if (!short) Text(ui(UiR.string.player_queue, entry?.post?.author?.username.orEmpty(), index + 1, queue.size), style = MaterialTheme.typography.labelSmall)
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -85,7 +97,8 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun OpenSourcePlayer(media: MediaAttachment, config: ProxyConfig, rewind: Int, forward: Int,
-    tvTitle: String = "", onBack: () -> Unit = {}, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null) {
+    tvTitle: String = "", onBack: () -> Unit = {}, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null,
+    likeState: LikeState? = null, likePending: Boolean = false, onToggleLike: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val context = LocalContext.current.applicationContext
     val tv = isTelevision()
@@ -209,7 +222,9 @@ private fun OpenSourcePlayer(media: MediaAttachment, config: ProxyConfig, rewind
     }
     if (tv) {
         Box(Modifier.fillMaxSize()) {
-            TvPlayerSurface(player, tvTitle, position, duration, rewind, forward, onBack, onPrevious, onNext, qualityOptions, surface)
+            TvPlayerSurface(player, tvTitle, position, duration, rewind, forward, onBack, onPrevious, onNext, qualityOptions, surface,
+                likeLabel = likeState?.let { likeSummary(it) }.orEmpty(), likeEnabled = !likePending && likeState != null,
+                likeHighlighted = likeState?.liked == true, onToggleLike = onToggleLike)
             if (error.isNotEmpty()) Text(ui(UiR.string.player_error, error), Modifier.align(Alignment.TopCenter).padding(20.dp), color = MaterialTheme.colorScheme.error)
         }
         return
