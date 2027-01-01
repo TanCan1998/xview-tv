@@ -1,9 +1,6 @@
 package io.github.tancan1998.xviewtv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -176,9 +173,8 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
             } else false
         }) {
             surface()
-            AnimatedVisibility(visible = visible || toolbarFocused, modifier = Modifier.align(Alignment.TopCenter),
-                enter = fadeIn(), exit = fadeOut()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            if (visible || toolbarFocused) {
+                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     .background(XViewColors.scrim.copy(alpha = .6f), RoundedCornerShape(12.dp)).focusGroup()
                     .onFocusChanged { toolbarFocused = it.hasFocus },
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

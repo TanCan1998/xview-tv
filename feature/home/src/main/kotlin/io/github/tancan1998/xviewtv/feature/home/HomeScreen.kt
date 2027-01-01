@@ -155,10 +155,9 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
                         if (restoreId == post.id && selected == null) { if (tv) focus.requestFocus(); restoreId = null }
                     }
                     MediaPostCard(post, translator, language, selected == null && post.id in visibleIds, image,
-                        Modifier.focusRequester(focus), likeState = LikePolicy.state(post, likeStates),
-                        likePending = post.id in likePending, onToggleLike = { onToggleLike(post) }) {
-                        selected = post; onMediaVisibility(true)
-                    }
+                        modifier = Modifier.focusRequester(focus), onClick = { selected = post; onMediaVisibility(true) },
+                        likeState = LikePolicy.state(post, likeStates),
+                        likePending = post.id in likePending, onToggleLike = { onToggleLike(post) })
                 }
                 item(key = "pagination", span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally,

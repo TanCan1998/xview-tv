@@ -355,7 +355,7 @@ private fun OpenSourcePlayer(
         player.addListener(listener); player.addAnalyticsListener(analytics); lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer); view?.finishBoost()
-            view?.apply { seek = null; speed = null; changeSpeed = null; this.feedback = null; this.player = null }; view = null
+            view?.apply { this.seek = null; this.speed = null; this.changeSpeed = null; this.feedback = null; this.player = null }; view = null
             player.removeListener(listener); player.removeAnalyticsListener(analytics)
             player.stop(); player.clearMediaItems(); player.release()
             if (BuildConfig.DEBUG) PlayerDiagnostics.active.decrementAndGet()
@@ -378,9 +378,10 @@ private fun OpenSourcePlayer(
                     controlsVisible = visibility == android.view.View.VISIBLE
                 })
                 this.player = player
-                speed = { player.playbackParameters.speed }; changeSpeed = { player.setPlaybackSpeed(it) }
+                this.speed = { player.playbackParameters.speed }
+                this.changeSpeed = { player.setPlaybackSpeed(it) }
                 this.feedback = { boost = it }
-                seek = { right ->
+                this.seek = { right ->
                     val seconds = if (right) forward else rewind
                     player.seekTo(PlaybackPolicy.seek(player.currentPosition, player.duration, seconds * (if (right) 1000L else -1000L)))
                     if (BuildConfig.DEBUG) android.util.Log.d("XViewPlayback", "seek offset=${if (right) seconds else -seconds} position=${player.currentPosition}")
@@ -409,8 +410,9 @@ private fun OpenSourcePlayer(
         if (error.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.background(XViewColors.scrim.copy(alpha = .78f), XViewShapes.medium).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(ui(UiR.string.player_error, error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-            val retry = {
-                sourceFor(quality)?.let { applySource(it, quality, position, keepPlaying = true) }
+            val retry: () -> Unit = {
+                val source = sourceFor(quality)
+                if (source != null) applySource(source, quality, position, keepPlaying = true)
             }
             if (tv) TvControl(ui(UiR.string.retry_playback), compact = true, click = retry)
             else OverlayChip(ui(UiR.string.retry_playback)) { retry() }

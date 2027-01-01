@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.BasicTextField
@@ -86,8 +87,8 @@ fun LibraryScreen(home: TimelineRepository, library: VideoLibrary, translator: P
         toggleLike = toggleLike,
         openAuthor = { openedAuthor = it },
     )
-    val playerMedia: @Composable (Post, List<Post>, () -> Unit, () -> Unit) -> Unit = { post, queue, back, more ->
-        media(post, queue, back, more, actions)
+    val playerMedia: @Composable (Post, List<Post>, () -> Unit, () -> Unit, PlayerActions) -> Unit = { post, queue, back, more, playerActions ->
+        media(post, queue, back, more, playerActions)
     }
     var page by rememberSaveable { mutableStateOf(LibraryPage.HOME) }
     var draft by rememberSaveable { mutableStateOf("") }
@@ -324,7 +325,7 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         HomeScreen(repository, translator, language, onMediaVisibility,
             title = ui(UiR.string.author_videos, author.displayName), header = {
                 XButton(onClick = { selectedAuthorId = selected?.id; selected = null }) { Text(ui(UiR.string.back_following)) }
-            }, image = image, media = { p, q, back, more -> media(p, q, back, more, PlayerActions()) },
+            }, image = image, media = { p, q, back, more, playerActions -> media(p, q, back, more, playerActions) },
             actions = PlayerActions(), likeStates = emptyMap(), likePending = emptySet(), onToggleLike = {})
     } else LibraryFrame(ui(UiR.string.following_list), navigation) {
         Text(ui(UiR.string.following_intro), color = Muted)
