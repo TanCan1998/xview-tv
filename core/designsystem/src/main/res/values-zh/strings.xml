@@ -186,4 +186,19 @@
     <string name="search_sort_top">热门</string>
     <string name="search_history_title">最近搜索：</string>
     <string name="search_history_clear">清空历史</string>
+
+    <string name="end_behavior">播放结束后</string>
+    <string name="end_behavior_auto">自动播放下一个</string>
+    <string name="end_behavior_loop">单曲循环</string>
+    <string name="end_behavior_stop">播完停止</string>
+    <string name="default_speed">默认倍速</string>
+    <string name="default_quality">默认清晰度</string>
+    <string name="quality_auto">自动</string>
+    <string name="quality_highest">最高清晰度</string>
+    <string name="quality_data_saver">省流量</string>
+    <string name="auto_next_notice">%1$d 秒后自动播放 · @%2$s</string>
+    <string name="play_now">立即播放</string>
+    <string name="resumed_from">已从 %1$s 续播</string>
+    <string name="hls_fallback">已切换到 MP4 播放</string>
+    <string name="retry_playback">重试</string>
 </resources>

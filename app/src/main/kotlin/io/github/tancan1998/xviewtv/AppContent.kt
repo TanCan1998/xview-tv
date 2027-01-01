@@ -6,6 +6,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.Text
+import io.github.tancan1998.xviewtv.core.domain.ResumePositions
 import io.github.tancan1998.xviewtv.core.network.*
 import io.github.tancan1998.xviewtv.feature.home.LibraryScreen
 import kotlinx.coroutines.*
@@ -30,6 +31,8 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             var client by remember(account, proxy) { mutableStateOf<XWebClient?>(null) }
             val owned = remember(account, proxy) { java.util.concurrent.atomic.AtomicReference<XWebClient?>(null) }
             val images = remember(account, proxy) { MediaImages(proxy) }
+            // Account-scoped in-memory resume table; cleared automatically when the account changes.
+            val resume = remember(account.id) { ResumePositions() }
             var error by remember(account, proxy) { mutableStateOf(false) }
             var restoreAttempt by remember(account, proxy) { mutableIntStateOf(0) }
             LaunchedEffect(account, proxy, restoreAttempt) {
@@ -50,7 +53,10 @@ internal fun AppContent(registerMenuHandler: ((() -> Boolean)?) -> Unit) {
             client?.let { web ->
                 LibraryScreen(web, web, web, lang, onMediaVisibility = { mediaOverlay?.value = it },
                     image = { url, modifier -> RemoteImage(images, url, modifier) },
-                    media = { post, queue, back, more, actions -> MediaViewer(post, queue, proxy, back, more, actions) },
+                    media = { post, queue, back, more, actions ->
+                        MediaViewer(post, queue, proxy, back, more, actions, translator = web, language = lang, resume = resume,
+                            avatar = { url, modifier -> RemoteImage(images, url, modifier) })
+                    },
                     accountKey = account.id, engagement = web)
             } ?: DetailPage(ui(UiR.string.app_title), ui(if (error) UiR.string.restore_failed else UiR.string.restoring)) {
                 if (error) {

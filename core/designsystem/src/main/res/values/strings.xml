@@ -186,4 +186,19 @@
     <string name="search_sort_top">Top</string>
     <string name="search_history_title">Recent:</string>
     <string name="search_history_clear">Clear history</string>
+
+    <string name="end_behavior">When a video ends</string>
+    <string name="end_behavior_auto">Play next</string>
+    <string name="end_behavior_loop">Repeat one</string>
+    <string name="end_behavior_stop">Stop at end</string>
+    <string name="default_speed">Default playback speed</string>
+    <string name="default_quality">Default quality</string>
+    <string name="quality_auto">Auto</string>
+    <string name="quality_highest">Highest quality</string>
+    <string name="quality_data_saver">Data saver</string>
+    <string name="auto_next_notice">Next in %1$ds · @%2$s</string>
+    <string name="play_now">Play now</string>
+    <string name="resumed_from">Resumed from %1$s</string>
+    <string name="hls_fallback">Switched to MP4</string>
+    <string name="retry_playback">Retry</string>
 </resources>

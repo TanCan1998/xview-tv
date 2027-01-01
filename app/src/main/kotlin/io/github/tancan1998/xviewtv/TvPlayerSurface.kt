@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.tv.material3.*
 import io.github.tancan1998.xviewtv.core.designsystem.*
+import io.github.tancan1998.xviewtv.core.domain.EndBehavior
+import io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy
 import io.github.tancan1998.xviewtv.core.domain.TvPlaybackInputPolicy
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import kotlinx.coroutines.delay
@@ -28,7 +30,10 @@ import kotlinx.coroutines.delay
 internal fun TvPlayerSurface(player: Player, title: String, position: Long, duration: Long,
     rewind: Int, forward: Int, back: () -> Unit, previous: (() -> Unit)?, next: (() -> Unit)?,
     qualities: @Composable () -> Unit, surface: @Composable () -> Unit,
-    likeLabel: String = "", likeEnabled: Boolean = false, onToggleLike: (() -> Unit)? = null) {
+    likeLabel: String = "", likeEnabled: Boolean = false, onToggleLike: (() -> Unit)? = null,
+    buffered: Long = 0L,
+    endBehavior: EndBehavior = EndBehavior.AUTO_NEXT, onEndBehavior: (EndBehavior) -> Unit = {},
+    countdown: Int = 0, nextAuthor: String? = null, onPlayNow: (() -> Unit)? = null, onCancelCountdown: (() -> Unit)? = null) {
     val ui = rememberStrings()
     val focusManager = LocalFocusManager.current
     var visible by remember { mutableStateOf(false) }
@@ -68,7 +73,12 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
     }
     LaunchedEffect(Unit) { hiddenFocus.requestFocus() }
     LaunchedEffect(visible, activity) { if (visible) { delay(TvPlaybackInputPolicy.CONTROLS_TIMEOUT_MS); hide() } }
-    BackHandler { if (visible) hide() else back() }
+    BackHandler {
+        if (countdown > 0 && onCancelCountdown != null) onCancelCountdown()
+        else if (visible) hide()
+        else back()
+    }
+    LaunchedEffect(countdown > 0) { if (countdown > 0) visible = true }
     Column(Modifier.fillMaxSize().background(XViewColors.player)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -83,6 +93,14 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
             if (likeLabel.isNotEmpty() && onToggleLike != null) {
                 TvControl(likeLabel, enabled = likeEnabled, compact = true, click = onToggleLike)
             }
+            TvControl(ui(when (endBehavior) {
+                EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
+                EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
+                EndBehavior.STOP -> UiR.string.end_behavior_stop
+            }), compact = true, click = {
+                val next = EndBehavior.entries[(EndBehavior.entries.indexOf(endBehavior) + 1) % EndBehavior.entries.size]
+                onEndBehavior(next)
+            })
         }
     Box(Modifier.weight(1f).fillMaxWidth().background(XViewColors.player)
         .onFocusChanged { videoFocused = it.hasFocus }.focusGroup().onPreviewKeyEvent { event ->
@@ -128,6 +146,13 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
         else Column(Modifier.fillMaxSize().background(XViewColors.scrim.copy(alpha = .72f)).padding(24.dp).focusGroup(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = XViewColors.text)
+            if (countdown > 0 && nextAuthor != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ui(UiR.string.auto_next_notice, countdown, nextAuthor), color = XViewColors.text)
+                    onPlayNow?.let { play -> TvControl(ui(UiR.string.play_now), compact = true, click = play) }
+                    onCancelCountdown?.let { cancel -> TvControl(ui(UiR.string.cancel), compact = true, click = cancel) }
+                }
+            }
             Spacer(Modifier.weight(1f))
             Text(ui(if (playing) UiR.string.play_video else UiR.string.pause_video), color = XViewColors.primary)
             XButton(onClick = { togglePlayback() },
@@ -152,6 +177,10 @@ internal fun TvPlayerSurface(player: Player, title: String, position: Long, dura
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(ui(UiR.string.playback_status, tvTime(position), tvTime(duration)))
                     Box(Modifier.fillMaxWidth().height(6.dp).background(XViewColors.outline)) {
+                        if (duration > 0 && buffered > 0) {
+                            Box(Modifier.fillMaxWidth((buffered.toFloat() / duration).coerceIn(0f, 1f))
+                                .fillMaxHeight().background(XViewColors.muted.copy(alpha = .5f)))
+                        }
                         Box(Modifier.fillMaxWidth(if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f)
                             .fillMaxHeight().background(XViewColors.text))
                     }

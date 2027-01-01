@@ -64,6 +64,8 @@ internal class GesturePlayerView(context: Context, attrs: android.util.Attribute
         }
         return true
     }
+    /** True while a long-press boost owns the current playback speed. */
+    val boosting: Boolean get() = boost.active
     fun finishBoost() {
         boost.end()?.let { changeSpeed?.invoke(it); feedback?.invoke(null)
             if (BuildConfig.DEBUG) android.util.Log.d("XViewPlayback", "boost_end speed=$it")

@@ -20,6 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
+import io.github.tancan1998.xviewtv.core.domain.EndBehavior
+import io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy
+import io.github.tancan1998.xviewtv.core.domain.QualityPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,6 +57,9 @@ internal fun AppShell(
     var settingsVisible by remember { mutableStateOf(false) }
     var seekBack by remember { mutableIntStateOf(preferences.seekBack()) }
     var seekForward by remember { mutableIntStateOf(preferences.seekForward()) }
+    var endBehavior by remember { mutableStateOf(preferences.endBehavior()) }
+    var playbackSpeed by remember { mutableFloatStateOf(preferences.playbackSpeed()) }
+    var qualityPreference by remember { mutableStateOf(preferences.qualityPreference()) }
     var language by remember { mutableStateOf(preferences.language()) }
     var proxy by remember { mutableStateOf(preferences.readProxy()) }
     var message by remember { mutableStateOf("") }
@@ -184,6 +190,29 @@ internal fun AppShell(
                             if (withContext(Dispatchers.IO) { preferences.saveSeek(seekBack, value) }) seekForward = value
                             else message = ui(UiR.string.save_failed)
                         } }
+                        Text(ui(UiR.string.end_behavior))
+                        ChoiceRow(EndBehavior.entries.toList(), endBehavior, label = { value -> ui(when (value) {
+                            EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
+                            EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
+                            EndBehavior.STOP -> UiR.string.end_behavior_stop
+                        }) }) { value -> scope.launch {
+                            if (withContext(Dispatchers.IO) { preferences.saveEndBehavior(value) }) endBehavior = value
+                            else message = ui(UiR.string.save_failed)
+                        } }
+                        Text(ui(UiR.string.default_speed))
+                        ChoiceRow(PlaybackPolicy.speeds, playbackSpeed, label = { speedText(it) }) { value -> scope.launch {
+                            if (withContext(Dispatchers.IO) { preferences.savePlaybackSpeed(value) }) playbackSpeed = value
+                            else message = ui(UiR.string.save_failed)
+                        } }
+                        Text(ui(UiR.string.default_quality))
+                        ChoiceRow(QualityPreference.entries.toList(), qualityPreference, label = { value -> ui(when (value) {
+                            QualityPreference.AUTO -> UiR.string.quality_auto
+                            QualityPreference.HIGHEST -> UiR.string.quality_highest
+                            QualityPreference.DATA_SAVER -> UiR.string.quality_data_saver
+                        }) }) { value -> scope.launch {
+                            if (withContext(Dispatchers.IO) { preferences.saveQualityPreference(value) }) qualityPreference = value
+                            else message = ui(UiR.string.save_failed)
+                        } }
                         Text(ui(UiR.string.hardware), color = MaterialTheme.colorScheme.primary)
                         Text(ui(UiR.string.hold_hint), style = MaterialTheme.typography.bodySmall)
                     }
@@ -226,6 +255,10 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
         content()
     }
 }
+
+/** Compact speed labels for the settings rows and TV controls, e.g. 0.75x / 1.0x. */
+internal fun speedText(value: Float): String =
+    if (value == value.toInt().toFloat()) "${value.toInt()}.0x" else "${value}x"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
