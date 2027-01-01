@@ -257,7 +257,7 @@ private fun OpenSourcePlayer(
     }
     LaunchedEffect(media.id) {
         if (resumeAt > 0) {
-            resumeNotice = currentUi(UiR.string.resumed_from, formatTime(resumeAt))
+            resumeNotice = currentUi(UiR.string.resumed_from, MediaFormat.clock(resumeAt))
             delay(2600); resumeNotice = ""
         }
     }
@@ -596,4 +596,3 @@ private fun applyImmersive(window: android.view.Window, enabled: Boolean) {
     }
 }
 
-private fun formatTime(value: Long): String = "%d:%02d".format(java.util.Locale.ROOT, value / 60000, value / 1000 % 60)

@@ -101,7 +101,7 @@
     <string name="feed_error">Media unavailable. Check your connection and retry.</string>
     <string name="nav_hint">Navigate with D-pad · Select to open · Menu toggles settings</string>
     <string name="view_media">View media</string>
-    <string name="translated">EN</string>
+    <string name="translated">Translated</string>
     <string name="video_badge">▶ Video</string>
     <string name="photo_badge">▧ Photo</string>
     <string name="item_count">%1$d items</string>
@@ -210,4 +210,13 @@
     <string name="rotate_portrait">Portrait</string>
     <string name="tv_seek_preview">%1$s → %2$s</string>
     <string name="playback_speed_title">Speed</string>
+
+    <string name="time_just_now">now</string>
+    <string name="time_minutes">%1$dm</string>
+    <string name="time_hours">%1$dh</string>
+    <string name="time_days">%1$dd ago</string>
+    <string name="original_badge">Original</string>
+    <string name="filter_authors_hint">Filter creators</string>
+    <string name="filter_clear">Clear</string>
+    <string name="no_filtered_authors">No creators match this filter.</string>
 </resources>

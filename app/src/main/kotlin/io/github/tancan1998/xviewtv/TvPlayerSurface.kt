@@ -25,6 +25,7 @@ import androidx.tv.material3.*
 import io.github.tancan1998.xviewtv.core.designsystem.*
 import io.github.tancan1998.xviewtv.core.designsystem.R as UiR
 import io.github.tancan1998.xviewtv.core.domain.EndBehavior
+import io.github.tancan1998.xviewtv.core.domain.MediaFormat
 import io.github.tancan1998.xviewtv.core.domain.PlaybackPolicy
 import io.github.tancan1998.xviewtv.core.domain.TvPlaybackInputPolicy
 import kotlinx.coroutines.delay
@@ -292,11 +293,4 @@ internal fun TvControl(label: String, modifier: Modifier = Modifier, enabled: Bo
 
 private fun signedSeconds(value: Int): String = if (value < 0) "−${-value}s" else "+${value}s"
 
-private fun tvTime(value: Long): String {
-    val totalSeconds = (value / 1000).coerceAtLeast(0)
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) "%d:%02d:%02d".format(java.util.Locale.ROOT, hours, minutes, seconds)
-    else "%d:%02d".format(java.util.Locale.ROOT, minutes, seconds)
-}
+private fun tvTime(value: Long): String = MediaFormat.clock(value)

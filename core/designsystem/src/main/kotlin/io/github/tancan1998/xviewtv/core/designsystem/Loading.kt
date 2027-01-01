@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -35,14 +36,27 @@ fun SkeletonBlock(modifier: Modifier = Modifier) {
     }
 }
 
+/** Matches the final card geometry (16:9 cover, author row, two caption lines, meta row). */
 @Composable
 fun MediaSkeleton(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().height(286.dp).clip(XViewShapes.card)
-        .background(MaterialTheme.colorScheme.surface.copy(alpha = .7f)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SkeletonBlock(Modifier.fillMaxWidth().height(180.dp))
-        SkeletonBlock(Modifier.padding(horizontal = 14.dp).fillMaxWidth(.45f).height(16.dp))
-        SkeletonBlock(Modifier.padding(horizontal = 14.dp).fillMaxWidth(.85f).height(12.dp))
-        SkeletonBlock(Modifier.padding(horizontal = 14.dp).fillMaxWidth(.65f).height(12.dp))
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val pulse by transition.animateFloat(.6f, 1f,
+        infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
+    Column(modifier.fillMaxWidth().clip(XViewShapes.card).background(MaterialTheme.colorScheme.surface.copy(alpha = .7f))
+        .graphicsLayer { alpha = pulse }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SkeletonBlock(Modifier.size(24.dp))
+            SkeletonBlock(Modifier.width(130.dp).height(14.dp))
+        }
+        SkeletonBlock(Modifier.padding(horizontal = 12.dp).fillMaxWidth(.85f).height(12.dp))
+        SkeletonBlock(Modifier.padding(horizontal = 12.dp).fillMaxWidth(.6f).height(12.dp))
+        Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonBlock(Modifier.width(48.dp).height(10.dp))
+            SkeletonBlock(Modifier.width(40.dp).height(10.dp))
+        }
     }
 }
 

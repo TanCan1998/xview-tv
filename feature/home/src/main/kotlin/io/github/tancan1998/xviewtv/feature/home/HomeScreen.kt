@@ -111,14 +111,22 @@ fun HomeScreen(repository: TimelineRepository, translator: PostTranslator, langu
     DisposableEffect(Unit) { onDispose { onMediaVisibility(false) } }
     BackHandler(enabled = selected != null) { restoreId = selected?.id; selected = null; onMediaVisibility(false) }
     Box(Modifier.fillMaxSize().background(Canvas)) {
-        if (selected == null) Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 14.dp else 32.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column(Modifier.padding(end = if (tv) 0.dp else 100.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(ui(UiR.string.app_title), style = MaterialTheme.typography.headlineMedium, color = XViewColors.text)
-                    Text(title ?: ui(UiR.string.following), style = MaterialTheme.typography.labelMedium, color = Muted)
+        if (selected == null) Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 14.dp else 32.dp, vertical = if (compact) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Phone/tablet: one compact title row; TV folds the brand into the navigation row below.
+                if (!tv) Row(Modifier.fillMaxWidth().padding(end = 88.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(ui(UiR.string.app_title), style = MaterialTheme.typography.titleLarge, color = XViewColors.text)
+                    Text(title ?: ui(UiR.string.following), style = MaterialTheme.typography.labelSmall, color = Muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
                 if (tv) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column {
+                        Text(ui(UiR.string.app_title), style = MaterialTheme.typography.titleMedium, color = XViewColors.text)
+                        Text(title ?: ui(UiR.string.following), style = MaterialTheme.typography.labelSmall, color = Muted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Box(Modifier.weight(1f)) { header() }
                     XButton(onClick = { if (!loading) { reset = true; pageRequest++ } }, enabled = !loading,
                         modifier = Modifier.focusRequester(refreshFocus),

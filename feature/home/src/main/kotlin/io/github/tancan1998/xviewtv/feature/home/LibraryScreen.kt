@@ -10,6 +10,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -260,9 +265,13 @@ private fun SearchToggle(label: String, selected: Boolean, onClick: () -> Unit) 
 @Composable
 private fun LibraryFrame(title: String, navigation: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val ui = rememberStrings()
-    Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(ui(UiR.string.app_title), style = MaterialTheme.typography.headlineMedium, color = XViewColors.text, modifier = Modifier.padding(end = 100.dp))
-        Text(title, color = Muted)
+    Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(end = 96.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(ui(UiR.string.app_title), style = MaterialTheme.typography.titleLarge, color = XViewColors.text)
+            Text(title, style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
         navigation()
         content()
     }
@@ -282,7 +291,7 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
     var request by remember(library) { mutableIntStateOf(0) }
     val tv = isTelevision()
     var selected by remember(library) { mutableStateOf<Author?>(null) }
-    val list = rememberLazyListState()
+    val list = rememberLazyGridState()
     LaunchedEffect(library, request) {
         if (!hasMore) return@LaunchedEffect
         loading = true; message = ""
@@ -315,24 +324,45 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         HomeScreen(repository, translator, language, onMediaVisibility,
             title = ui(UiR.string.author_videos, author.displayName), header = {
                 XButton(onClick = { selectedAuthorId = selected?.id; selected = null }) { Text(ui(UiR.string.back_following)) }
-            }, image = image, media = { p, q, back, more -> media(p, q, back, more, PlayerActions()) })
+            }, image = image, media = { p, q, back, more -> media(p, q, back, more, PlayerActions()) },
+            actions = PlayerActions(), likeStates = emptyMap(), likePending = emptySet(), onToggleLike = {})
     } else LibraryFrame(ui(UiR.string.following_list), navigation) {
         Text(ui(UiR.string.following_intro), color = Muted)
+        var authorFilter by rememberSaveable { mutableStateOf("") }
+        val filtered = remember(authors, authorFilter) {
+            if (authorFilter.isBlank()) authors else authors.filter { matchesAuthor(it, authorFilter) }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BasicTextField(value = authorFilter,
+                onValueChange = { if (it.length <= 80 && it.none(Char::isISOControl)) authorFilter = it },
+                singleLine = true, textStyle = TextStyle(color = XViewColors.text), cursorBrush = SolidColor(Accent),
+                modifier = Modifier.weight(1f).height(38.dp).clip(XViewShapes.card).background(Panel)
+                    .border(1.dp, Muted, XViewShapes.card).padding(horizontal = 12.dp, vertical = 9.dp),
+                decorationBox = { inner -> Box { if (authorFilter.isEmpty()) Text(ui(UiR.string.filter_authors_hint), color = Muted); inner() } })
+            if (authorFilter.isNotEmpty()) XButton(onClick = { authorFilter = "" }) { Text(ui(UiR.string.filter_clear)) }
+        }
         PullRefreshLayout(refreshing = loading && authors.isEmpty(),
             atTop = { !list.canScrollBackward },
             onRefresh = { if (!loading) { authors = emptyList(); cursor = null; cursors.clear(); hasMore = true; request++ } },
             modifier = Modifier.weight(1f)) {
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(authors, key = { it.id }) { item ->
+        LazyVerticalGrid(columns = GridCells.Adaptive(if (tv) 300.dp else 220.dp), state = list, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(filtered, key = { it.id }) { item ->
                 val creatorShape = XViewShapes.creator
                 val creatorContent: @Composable () -> Unit = {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        image(item.avatarUrl, Modifier.size(46.dp).clip(creatorShape))
-                        Column(Modifier.weight(1f)) {
-                            Text(item.displayName, maxLines = 1)
-                            Text(ui(UiR.string.user_handle, item.username), color = Muted, maxLines = 1)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            image(item.avatarUrl, Modifier.size(44.dp).clip(creatorShape))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(ui(UiR.string.user_handle, item.username), color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
-                        Text(ui(UiR.string.videos))
+                        if (!item.description.isNullOrBlank()) {
+                            Text(item.description, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = Muted)
+                        }
+                        Text(ui(UiR.string.videos), style = MaterialTheme.typography.labelSmall, color = Accent)
                     }
                 }
                 val creatorFocus = remember(item.id) { FocusRequester() }
@@ -340,17 +370,19 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
                 if (tv) XButton(onClick = { selectedAuthorId = item.id; selected = item }, modifier = Modifier.fillMaxWidth().focusRequester(creatorFocus),
                     shape = ButtonDefaults.shape(shape = creatorShape),
                     colors = ButtonDefaults.colors(containerColor = Panel, contentColor = XViewColors.text,
-                        focusedContainerColor = XViewColors.focused, focusedContentColor = XViewColors.text)) { creatorContent() }
+                        focusedContainerColor = XViewColors.focused, focusedContentColor = XViewColors.text),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) { creatorContent() }
                 else Box(Modifier.fillMaxWidth().clip(creatorShape).background(Panel)
-                    .clickable { selected = item }.padding(horizontal = 16.dp, vertical = 10.dp)) { creatorContent() }
+                    .clickable { selected = item }.padding(horizontal = 14.dp, vertical = 12.dp)) { creatorContent() }
             }
-            item(key = "following-pagination") {
+            item(key = "following-pagination", span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when {
                         loading -> LoadingIndicator(label = ui(UiR.string.loading))
                         message.isNotEmpty() -> XButton(onClick = { request++ }) { Text(ui(UiR.string.retry, message)) }
                         hasMore -> XButton(onClick = { request++ }) { Text(ui(UiR.string.load_more)) }
                         authors.isEmpty() -> Text(ui(UiR.string.no_following), color = Muted)
+                        filtered.isEmpty() -> Text(ui(UiR.string.no_filtered_authors), color = Muted)
                         else -> Text(ui(UiR.string.feed_end), color = Muted)
                     }
                     if (tv && !loading) XButton(onClick = { authors = emptyList(); cursor = null; cursors.clear(); hasMore = true; request++ }) { Text(ui(UiR.string.refresh)) }
@@ -359,4 +391,13 @@ private fun FollowingScreen(library: VideoLibrary, translator: PostTranslator, l
         }
         }
     }
+}
+
+/** Local, case-insensitive creator filter over the already loaded list; never triggers network work. */
+private fun matchesAuthor(author: Author, query: String): Boolean {
+    val needle = query.trim().trimStart('@')
+    if (needle.isEmpty()) return true
+    return author.displayName.contains(needle, ignoreCase = true) ||
+        author.username.contains(needle, ignoreCase = true) ||
+        author.description?.contains(needle, ignoreCase = true) == true
 }

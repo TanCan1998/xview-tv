@@ -210,4 +210,13 @@
     <string name="rotate_portrait">竖屏</string>
     <string name="tv_seek_preview">%1$s → %2$s</string>
     <string name="playback_speed_title">倍速</string>
+
+    <string name="time_just_now">刚刚</string>
+    <string name="time_minutes">%1$d分钟</string>
+    <string name="time_hours">%1$d小时</string>
+    <string name="time_days">%1$d天前</string>
+    <string name="original_badge">原</string>
+    <string name="filter_authors_hint">按名称筛选博主</string>
+    <string name="filter_clear">清除</string>
+    <string name="no_filtered_authors">没有匹配的博主。</string>
 </resources>
