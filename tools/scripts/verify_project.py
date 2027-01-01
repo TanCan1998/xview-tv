@@ -114,7 +114,7 @@ check("window.callback = menuCallback" in activity and "override fun dispatchKey
 check("Modifier.focusRequester(welcomeFocus)" in shell and "welcomeFocus.requestFocus()" in shell,
       "TV welcome must provide a focused Settings entry")
 check("homeRegistry.restore()" in shell and "LocalTvHomeFocusRegistry" in shell, "TV Settings must restore the actual leaf focus target")
-check("useController = !tv" in viewer and "FOCUS_BLOCK_DESCENDANTS" in viewer, "TV native transport controls must stay hidden and unfocusable")
+check("useController = false" in viewer and "FOCUS_BLOCK_DESCENDANTS" in viewer, "Native Media3 controls must stay disabled and TV surface unfocusable")
 check("TvPlaybackInputPolicy.shouldSeek" in player and "TvPlaybackInputPolicy.shouldToggle" in player, "Hidden TV controls require repeat-safe seek/OK")
 check("TvPlaybackInputPolicy.CONTROLS_TIMEOUT_MS" in player, "TV controls must have a finite auto-hide timeout")
 check("Modifier.height(32.dp)" in player and "vertical = 4.dp" in player, "TV external toolbar must stay compact")

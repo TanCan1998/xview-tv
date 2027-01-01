@@ -101,7 +101,7 @@
     <string name="feed_error">Media unavailable. Check your connection and retry.</string>
     <string name="nav_hint">Navigate with D-pad · Select to open · Menu toggles settings</string>
     <string name="view_media">View media</string>
-    <string name="translated">EN</string>
+    <string name="translated">Translated</string>
     <string name="video_badge">▶ Video</string>
     <string name="photo_badge">▧ Photo</string>
     <string name="item_count">%1$d items</string>
@@ -163,4 +163,68 @@
     <string name="account_remove">Remove</string>
     <string name="account_remove_confirm">Remove @%1$s from this device? Other saved accounts remain available.</string>
     <string name="account_switched">Account switched. Return home to load this account.</string>
+    <string name="like_failed">Could not update like. Please try again.</string>
+    <string name="like_label">Like</string>
+    <string name="liked_label">Liked</string>
+    <string name="filter_duration_all">All lengths</string>
+    <string name="filter_duration_short">&lt; 30s</string>
+    <string name="filter_duration_medium">30s–3m</string>
+    <string name="filter_duration_long">3–10m</string>
+    <string name="filter_duration_very_long">&gt; 10m</string>
+    <string name="filter_orientation_all">All screens</string>
+    <string name="filter_landscape">Landscape</string>
+    <string name="filter_portrait">Portrait</string>
+    <string name="filter_gifs">GIF</string>
+    <string name="filter_original">Originals only</string>
+    <string name="filter_sort_default">Timeline order</string>
+    <string name="filter_sort_duration_desc">Longest first</string>
+    <string name="filter_sort_duration_asc">Shortest first</string>
+    <string name="filter_sort_likes">Most liked</string>
+    <string name="filter_reset">Reset filters</string>
+    <string name="filter_empty">No videos match these filters. Keep loading or reset the filters.</string>
+    <string name="search_sort_latest">Latest</string>
+    <string name="search_sort_top">Top</string>
+    <string name="search_history_title">Recent:</string>
+    <string name="search_history_clear">Clear history</string>
+
+    <string name="end_behavior">When a video ends</string>
+    <string name="end_behavior_auto">Play next</string>
+    <string name="end_behavior_loop">Repeat one</string>
+    <string name="end_behavior_stop">Stop at end</string>
+    <string name="default_speed">Default playback speed</string>
+    <string name="default_quality">Default quality</string>
+    <string name="quality_auto">Auto</string>
+    <string name="quality_highest">Highest quality</string>
+    <string name="quality_data_saver">Data saver</string>
+    <string name="auto_next_notice">Next in %1$ds · @%2$s</string>
+    <string name="play_now">Play now</string>
+    <string name="resumed_from">Resumed from %1$s</string>
+    <string name="hls_fallback">Switched to MP4</string>
+    <string name="retry_playback">Retry</string>
+
+    <string name="caption_expand">Caption</string>
+    <string name="caption_hide">Hide caption</string>
+    <string name="show_original">View original</string>
+    <string name="show_translation">View translation</string>
+    <string name="rotate_landscape">Landscape</string>
+    <string name="rotate_portrait">Portrait</string>
+    <string name="tv_seek_preview">%1$s → %2$s</string>
+    <string name="playback_speed_title">Speed</string>
+
+    <string name="time_just_now">now</string>
+    <string name="time_minutes">%1$dm</string>
+    <string name="time_hours">%1$dh</string>
+    <string name="time_days">%1$dd ago</string>
+    <string name="original_badge">Original</string>
+    <string name="filter_authors_hint">Filter creators</string>
+    <string name="filter_clear">Clear</string>
+    <string name="no_filtered_authors">No creators match this filter.</string>
+
+    <string name="buffering">Buffering…</string>
+    <string name="following_count">%1$d of %2$d creators</string>
+
+    <string name="swipe_next_hint">Release for next video</string>
+    <string name="swipe_prev_hint">Release for previous</string>
+    <string name="queue_first">Already at the first video</string>
+    <string name="queue_last">Already at the last video</string>
 </resources>

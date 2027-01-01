@@ -10,6 +10,13 @@ class TimelineWindow(private val capacity: Int = 160) {
     var hasMore: Boolean = true; private set
     private val cursors = LinkedHashSet<String>()
     fun clear() { posts = emptyList(); cursor = null; hasMore = true; cursors.clear() }
+    /** Rehydrates a cached page window; a missing cursor always ends pagination. */
+    fun restore(items: List<Post>, nextCursor: String?, more: Boolean) {
+        posts = items.takeLast(capacity)
+        hasMore = more && !nextCursor.isNullOrBlank()
+        cursor = if (hasMore) nextCursor else null
+        cursors.clear()
+    }
     fun append(page: Page<Post>) {
         posts = (posts + page.items).distinctBy { it.id }.takeLast(capacity)
         val next = page.nextCursor

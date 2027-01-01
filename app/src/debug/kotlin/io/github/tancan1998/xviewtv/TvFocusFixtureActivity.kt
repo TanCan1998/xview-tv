@@ -61,7 +61,7 @@ class TvFocusFixtureActivity : ComponentActivity() {
             val config = Configuration(LocalConfiguration.current).apply { uiMode = Configuration.UI_MODE_TYPE_TELEVISION }
             CompositionLocalProvider(LocalConfiguration provides config) {
                 XViewTheme {
-                    TvPlayerSurface(player, "Offline TV focus fixture", position, 300000, 10, 10,
+                    TvPlayerSurface(player, "Offline TV focus fixture", rewind = 10, forward = 10,
                         back = { finish() }, previous = null, next = {},
                         qualities = { TvControl("Auto", click = {}); TvControl("720p", click = {}) },
                         surface = { Box(Modifier.fillMaxSize().background(XViewColors.player)) {
