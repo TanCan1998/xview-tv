@@ -201,4 +201,13 @@
     <string name="resumed_from">Resumed from %1$s</string>
     <string name="hls_fallback">Switched to MP4</string>
     <string name="retry_playback">Retry</string>
+
+    <string name="caption_expand">Caption</string>
+    <string name="caption_hide">Hide caption</string>
+    <string name="show_original">View original</string>
+    <string name="show_translation">View translation</string>
+    <string name="rotate_landscape">Landscape</string>
+    <string name="rotate_portrait">Portrait</string>
+    <string name="tv_seek_preview">%1$s → %2$s</string>
+    <string name="playback_speed_title">Speed</string>
 </resources>

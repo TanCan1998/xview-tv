@@ -1,17 +1,24 @@
 package io.github.tancan1998.xviewtv
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
@@ -43,7 +50,8 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     avatar: @Composable (String?, Modifier) -> Unit = { _, _ -> }) {
     val ui = rememberStrings()
     val tv = isTelevision()
-    val context = LocalContext.current.applicationContext
+    val rawContext = LocalContext.current
+    val context = rawContext.applicationContext
     val preferences = remember { AppPreferences(context) }
     // The queue follows the live filtered feed instead of being locked to the opening snapshot.
     val queue = remember(posts, post.id) {
@@ -55,7 +63,7 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
     val entry = queue.getOrNull(safeIndex)
     val previous = PlaybackPolicy.adjacentVideo(queue, safeIndex, -1)
     val next = PlaybackPolicy.adjacentVideo(queue, safeIndex, 1)
-    // Near the end of the loaded queue: ask the host for the next page, new videos are appended live.
+    // Near the end of the loaded queue: ask the host for the next page; new videos are appended live.
     LaunchedEffect(queue.size, safeIndex) {
         if (queue.isNotEmpty() && queue.lastIndex - safeIndex <= 2) onQueueLow()
     }
@@ -87,6 +95,7 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
                 resumeKey = "${entry.post.id}:${attachment.id}", resume = resume,
                 speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
                 qualityPreference = qualityPreference,
+                post = entry.post, translator = translator, language = language, queueLabel = "", avatar = avatar,
                 tvTitle = ui(UiR.string.player_queue, entry.post.author.username, safeIndex + 1, queue.size),
                 onBack = exit, onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } },
                 nextPost = next?.let { queue[it].post },
@@ -98,43 +107,54 @@ internal fun MediaViewer(post: Post, posts: List<Post>, config: ProxyConfig, bac
         return
     }
     BackHandler { exit() }
-    val compact = LocalConfiguration.current.screenWidthDp < 600
-    val short = LocalConfiguration.current.screenHeightDp < 480
-    Column(Modifier.fillMaxSize().background(XViewColors.player).padding(if (compact || short) 8.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            XButton(onClick = exit) { Text(ui(UiR.string.back_feed)) }
-            XButton(onClick = { previous?.let { index = it } }, enabled = previous != null) { Text(ui(UiR.string.previous_video)) }
-            XButton(onClick = { next?.let { index = it } }, enabled = next != null) { Text(ui(UiR.string.next_video)) }
-            entry?.post?.let { current ->
-                val likeState = LikePolicy.state(current, actions.likeStates)
-                XButton(onClick = { actions.toggleLike(current) }, enabled = !actions.likePending.contains(current.id)) {
-                    Text(likeSummary(likeState), color = if (likeState.liked) XViewColors.like else XViewColors.text)
-                }
-            }
+    // Phone playback owns the whole window: hide system bars, allow orientation flip and restore both on exit.
+    val activity = remember(rawContext) { rawContext.findActivity() }
+    val flipRestore = remember { mutableStateOf<Int?>(null) }
+    DisposableEffect(activity) {
+        val window = activity?.window
+        if (window != null) applyImmersive(window, true)
+        onDispose {
+            if (window != null) applyImmersive(window, false)
+            val restore = flipRestore.value
+            flipRestore.value = null
+            if (activity != null && restore != null) activity.requestedOrientation = restore
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val current = entry
-            if (current == null) Text(ui(UiR.string.media_unavailable))
-            else when (val attachment = current.media) {
-                is Photo -> Text(ui(UiR.string.media_unavailable))
-                else -> key(current.post.id, attachment.id, config) {
-                    OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
-                        resumeKey = "${current.post.id}:${attachment.id}", resume = resume,
-                        speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
-                        qualityPreference = qualityPreference,
-                        onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } },
-                        nextPost = next?.let { queue[it].post },
-                        likeState = LikePolicy.state(current.post, actions.likeStates),
-                        likePending = actions.likePending.contains(current.post.id),
-                        onToggleLike = { actions.toggleLike(current.post) },
-                        registerCancel = { cancelEnd.value = it },
-                        caption = { Text(current.post.text.ifBlank { ui(UiR.string.view_media) }, maxLines = 3) })
-                }
+    }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val flipOrientation: () -> Unit = {
+        activity?.let { host ->
+            if (flipRestore.value == null) flipRestore.value = host.requestedOrientation
+            host.requestedOrientation = if (landscape) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+    Box(Modifier.fillMaxSize().background(XViewColors.player)) {
+        val current = entry
+        if (current == null) Text(ui(UiR.string.media_unavailable), Modifier.align(Alignment.Center), color = XViewColors.text)
+        else when (val attachment = current.media) {
+            is Photo -> Text(ui(UiR.string.media_unavailable), Modifier.align(Alignment.Center), color = XViewColors.text)
+            else -> key(current.post.id, attachment.id, config) {
+                OpenSourcePlayer(attachment, sharedClient, preferences.seekBack(), preferences.seekForward(),
+                    resumeKey = "${current.post.id}:${attachment.id}", resume = resume,
+                    speed = speed, onSpeed = changeSpeed, endBehavior = endBehavior, onEndBehavior = changeEndBehavior,
+                    qualityPreference = qualityPreference,
+                    post = current.post, translator = translator, language = language,
+                    queueLabel = ui(UiR.string.player_queue, current.post.author.username, safeIndex + 1, queue.size),
+                    avatar = avatar,
+                    landscape = landscape, onFlipOrientation = if (activity != null) flipOrientation else null,
+                    onBack = exit, onPrevious = previous?.let { { index = it } }, onNext = next?.let { { index = it } },
+                    nextPost = next?.let { queue[it].post },
+                    onOpenAuthor = { actions.openAuthor(current.post.author) },
+                    likeState = LikePolicy.state(current.post, actions.likeStates),
+                    likePending = actions.likePending.contains(current.post.id),
+                    onToggleLike = { actions.toggleLike(current.post) },
+                    registerCancel = { cancelEnd.value = it })
             }
         }
     }
 }
+
+private enum class PhonePanel { NONE, CONTROLS }
 
 /**
  * One foreground player for one media attachment. Native Media3 controls stay available for touch,
@@ -148,16 +168,18 @@ private fun OpenSourcePlayer(
     speed: Float, onSpeed: (Float) -> Unit,
     endBehavior: EndBehavior, onEndBehavior: (EndBehavior) -> Unit,
     qualityPreference: QualityPreference,
+    post: Post?, translator: PostTranslator?, language: String, queueLabel: String,
+    avatar: @Composable (String?, Modifier) -> Unit,
     tvTitle: String = "", onBack: () -> Unit = {}, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null,
     nextPost: Post? = null,
+    onOpenAuthor: (() -> Unit)? = null,
+    landscape: Boolean = false, onFlipOrientation: (() -> Unit)? = null,
     likeState: LikeState? = null, likePending: Boolean = false, onToggleLike: (() -> Unit)? = null,
     registerCancel: ((() -> Unit)?) -> Unit = {},
-    caption: @Composable () -> Unit = {},
 ) {
     val ui = rememberStrings()
     val context = LocalContext.current.applicationContext
     val tv = isTelevision()
-    val short = LocalConfiguration.current.screenHeightDp < 480
     val variants = when (media) { is Video -> media.variants; is AnimatedGif -> media.variants; else -> emptyList() }
     val mp4 = remember(media.id) {
         variants.filter { it.mimeType == "video/mp4" }.sortedBy { it.bitrate ?: 0 }.distinctBy { it.url }
@@ -203,7 +225,6 @@ private fun OpenSourcePlayer(
             }
     }
     var error by remember { mutableStateOf("") }
-    var decoder by remember { mutableStateOf("") }
     var position by remember { mutableLongStateOf(0) }
     var duration by remember { mutableLongStateOf(0) }
     var buffered by remember { mutableLongStateOf(0) }
@@ -214,6 +235,9 @@ private fun OpenSourcePlayer(
     var playing by remember { mutableStateOf(true) }
     var countdown by remember { mutableIntStateOf(0) }
     var resumeNotice by remember { mutableStateOf("") }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var panel by remember { mutableStateOf(PhonePanel.NONE) }
+    var captionExpanded by remember(media.id) { mutableStateOf(false) }
     val currentUi by rememberUpdatedState(ui)
     val latestNext by rememberUpdatedState(onNext)
     val latestBehavior by rememberUpdatedState(endBehavior)
@@ -221,6 +245,7 @@ private fun OpenSourcePlayer(
     val latestSpeed by rememberUpdatedState(speed)
     val latestPosition by rememberUpdatedState(position)
     val latestDuration by rememberUpdatedState(duration)
+    val overlayVisible = controlsVisible || panel != PhonePanel.NONE || countdown > 0 || captionExpanded
     LaunchedEffect(feedbackSerial) { if (feedback.isNotEmpty()) { delay(900); feedback = "" } }
     LaunchedEffect(player) {
         while (true) {
@@ -249,7 +274,7 @@ private fun OpenSourcePlayer(
         }
     }
     val cancelCountdown: () -> Unit = {
-        if (countdown > 0) { countdown = 0 }
+        if (countdown > 0) countdown = 0
         latestRegister(null)
     }
     val countdownActive = countdown > 0
@@ -321,7 +346,6 @@ private fun OpenSourcePlayer(
                 if (BuildConfig.DEBUG) android.util.Log.d("XViewPlayback", "first_frame output=${output.javaClass.simpleName}")
             }
             override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-                decoder = decoderName
                 if (BuildConfig.DEBUG) android.util.Log.d("XViewPlayback", "decoder=$decoderName")
             }
         }
@@ -350,6 +374,9 @@ private fun OpenSourcePlayer(
                 if (tv) { isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS }
                 setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 setShowFastForwardButton(true); setShowRewindButton(true); setShowNextButton(false); setShowPreviousButton(false)
+                if (!tv) setControllerVisibilityListener(androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
+                    controlsVisible = visibility == android.view.View.VISIBLE
+                })
                 this.player = player
                 speed = { player.playbackParameters.speed }; changeSpeed = { player.setPlaybackSpeed(it) }
                 this.feedback = { boost = it }
@@ -362,13 +389,6 @@ private fun OpenSourcePlayer(
                 view = this; if (!tv) showController()
             } }, modifier = Modifier.fillMaxSize(), update = { it.player = player },
                 onRelease = { it.finishBoost(); it.player = null; if (view === it) view = null })
-            val notice = boost?.let { ui(UiR.string.boost, String.format(java.util.Locale.ROOT, "%.1f", it)) } ?: feedback
-            if (notice.isNotEmpty()) Text(notice, Modifier.align(Alignment.TopCenter).padding(20.dp).background(XViewColors.scrim.copy(alpha = .75f)).padding(12.dp), color = XViewColors.text)
-            if (resumeNotice.isNotEmpty()) Text(resumeNotice, Modifier.align(Alignment.TopCenter).padding(top = 72.dp).background(XViewColors.scrim.copy(alpha = .75f)).padding(10.dp),
-                style = MaterialTheme.typography.labelMedium, color = XViewColors.success)
-            if (countdown > 0 && nextPost != null) CountdownCard(nextPost.author.username, countdown,
-                onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() },
-                onCancel = cancelCountdown, modifier = Modifier.align(Alignment.Center))
         }
     }
     val qualityOptions: @Composable () -> Unit = {
@@ -376,56 +396,130 @@ private fun OpenSourcePlayer(
             hls?.let { source ->
                 val label = if (quality == -1) ui(UiR.string.selected_option, ui(UiR.string.auto_quality)) else ui(UiR.string.auto_quality)
                 if (tv) TvControl(label, click = { changeQuality(source, -1) })
-                else XButton(onClick = { changeQuality(source, -1) }) { Text(label) }
+                else OverlayChip(label, active = quality == -1) { changeQuality(source, -1) }
             }
             mp4.forEachIndexed { i, variant ->
-                    val resolution = Regex("/(\\d{2,4})x(\\d{2,4})/").find(variant.url)?.groupValues?.get(2)
-                    val label = resolution?.let { ui(UiR.string.quality_resolution, it) } ?: ui(UiR.string.quality_bitrate, (variant.bitrate ?: 0) / 1000)
+                    val label = qualityLabel(ui, variant)
                     val option = if (quality == i) ui(UiR.string.selected_option, label) else label
                     if (tv) TvControl(option, click = { changeQuality(variant, i) })
-                    else XButton(onClick = { changeQuality(variant, i) }) { Text(option) }
+                    else OverlayChip(label, active = quality == i) { changeQuality(variant, i) }
             }
     }
     val retryOrError: @Composable () -> Unit = {
-        if (error.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (error.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.background(XViewColors.scrim.copy(alpha = .78f), XViewShapes.medium).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(ui(UiR.string.player_error, error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-            if (tv) TvControl(ui(UiR.string.retry_playback), compact = true, click = {
+            val retry = {
                 sourceFor(quality)?.let { applySource(it, quality, position, keepPlaying = true) }
-            })
-            else XButton(onClick = {
-                sourceFor(quality)?.let { applySource(it, quality, position, keepPlaying = true) }
-            }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text(ui(UiR.string.retry_playback)) }
+            }
+            if (tv) TvControl(ui(UiR.string.retry_playback), compact = true, click = retry)
+            else OverlayChip(ui(UiR.string.retry_playback)) { retry() }
         }
     }
     if (tv) {
         Box(Modifier.fillMaxSize()) {
             TvPlayerSurface(player, tvTitle, position, duration, rewind, forward, onBack, onPrevious, onNext, qualityOptions, surface,
-                buffered = buffered,
                 likeLabel = likeState?.let { likeSummary(it) }.orEmpty(), likeEnabled = !likePending && likeState != null,
-                onToggleLike = onToggleLike,
+                onToggleLike = onToggleLike, buffered = buffered,
                 endBehavior = endBehavior, onEndBehavior = onEndBehavior,
+                speed = speed, onSpeed = onSpeed,
                 countdown = countdown, nextAuthor = nextPost?.author?.username,
-                onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() }, onCancelCountdown = cancelCountdown)
-            Column(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { retryOrError() }
+                onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() }, onCancelCountdown = cancelCountdown,
+                description = { if (post != null) PostCaption(post, translator, language, maxLines = 3) })
+            if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { retryOrError() }
         }
         return
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) { surface() }
-        Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) { caption() }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            qualityOptions()
+    // Phone: full-screen surface with a Media3-controller-linked gradient overlay; no permanent button rows.
+    Box(Modifier.fillMaxSize().background(XViewColors.player)) {
+        surface()
+        val notice = boost?.let { ui(UiR.string.boost, String.format(java.util.Locale.ROOT, "%.1f", it)) } ?: feedback
+        if (notice.isNotEmpty()) {
+            Text(notice, modifier = Modifier.align(Alignment.TopCenter).padding(top = 76.dp)
+                .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 16.dp, vertical = 10.dp),
+                color = XViewColors.text, style = MaterialTheme.typography.titleMedium)
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            EndBehaviorRow(endBehavior, onEndBehavior)
-            SpeedRow(speed, onSpeed)
+        if (resumeNotice.isNotEmpty()) {
+            Text(resumeNotice, modifier = Modifier.align(Alignment.TopCenter).padding(top = 128.dp)
+                .background(XViewColors.scrim.copy(alpha = .8f), XViewShapes.medium).padding(horizontal = 14.dp, vertical = 8.dp),
+                color = XViewColors.success, style = MaterialTheme.typography.labelMedium)
         }
-        Text(ui(UiR.string.playback_status, formatTime(position), formatTime(duration)), style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp))
-        if (!short) Text(ui(UiR.string.hold_hint), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp))
-        if (BuildConfig.DEBUG && !short) Text(if (decoder.isBlank()) ui(UiR.string.decoder_wait) else ui(UiR.string.decoder, decoder), style = MaterialTheme.typography.labelSmall)
-        Box(Modifier.padding(horizontal = 8.dp)) { retryOrError() }
+        if (overlayVisible) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(120.dp)
+                .background(Brush.verticalGradient(listOf(XViewColors.scrim.copy(alpha = .88f), XViewColors.transparent))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(150.dp)
+                .background(Brush.verticalGradient(listOf(XViewColors.transparent, XViewColors.scrim.copy(alpha = .88f)))))
+            Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OverlayChip("←") { onBack() }
+                if (post != null) {
+                    XButton(onClick = { onOpenAuthor?.invoke() }, enabled = onOpenAuthor != null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.colors(
+                            containerColor = XViewColors.scrim.copy(alpha = .55f), contentColor = XViewColors.text,
+                            disabledContainerColor = XViewColors.scrim.copy(alpha = .35f), disabledContentColor = XViewColors.muted,
+                            focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
+                        avatar(post.author.avatarUrl, Modifier.size(26.dp).clip(RoundedCornerShape(50)))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(post.author.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                            if (queueLabel.isNotEmpty()) Text(queueLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                        }
+                    }
+                } else Spacer(Modifier.weight(1f))
+                likeState?.let { state ->
+                    OverlayChip(likeSummary(state), active = state.liked, enabled = !likePending) { onToggleLike?.invoke() }
+                }
+                if (post != null) OverlayChip(ui(if (captionExpanded) UiR.string.caption_hide else UiR.string.caption_expand), active = captionExpanded) {
+                    captionExpanded = !captionExpanded
+                    panel = PhonePanel.NONE
+                }
+                if (onFlipOrientation != null) OverlayChip(ui(if (landscape) UiR.string.rotate_portrait else UiR.string.rotate_landscape)) {
+                    onFlipOrientation()
+                }
+                OverlayChip("⚙", active = panel == PhonePanel.CONTROLS) {
+                    panel = if (panel == PhonePanel.CONTROLS) PhonePanel.NONE else PhonePanel.CONTROLS
+                }
+            }
+            if (captionExpanded && post != null) {
+                PostCaption(post, translator, language, maxLines = 12,
+                    modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 64.dp)
+                        .background(XViewColors.scrim.copy(alpha = .86f), XViewShapes.medium).padding(12.dp))
+            }
+            if (panel == PhonePanel.CONTROLS) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 110.dp)
+                    .background(XViewColors.scrim.copy(alpha = .9f), XViewShapes.medium).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(ui(UiR.string.quality), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hls != null) OverlayChip(ui(UiR.string.auto_quality), active = quality == -1) { changeQuality(hls, -1) }
+                        mp4.forEachIndexed { i, variant ->
+                            OverlayChip(qualityLabel(ui, variant), active = quality == i) { changeQuality(variant, i) }
+                        }
+                    }
+                    Text(ui(UiR.string.playback_speed_title), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaybackPolicy.speeds.forEach { value ->
+                            OverlayChip(speedText(value), active = kotlin.math.abs(speed - value) < 0.001f) { onSpeed(value) }
+                        }
+                    }
+                    Text(ui(UiR.string.end_behavior), style = MaterialTheme.typography.labelSmall, color = XViewColors.muted)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EndBehavior.entries.forEach { value ->
+                            OverlayChip(endBehaviorLabel(ui, value), active = endBehavior == value) { onEndBehavior(value) }
+                        }
+                    }
+                }
+            }
+        }
+        if (countdown > 0 && nextPost != null) {
+            CountdownCard(nextPost.author.username, countdown,
+                onPlayNow = { countdown = 0; latestRegister(null); latestNext?.invoke() },
+                onCancel = cancelCountdown, modifier = Modifier.align(Alignment.Center))
+        }
+        if (error.isNotEmpty()) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp)) { retryOrError() }
     }
 }
 
@@ -446,35 +540,59 @@ private fun CountdownCard(author: String, seconds: Int, onPlayNow: () -> Unit, o
     }
 }
 
+/** Compact translucent chip used by the phone overlay; touch-capable and focus-visible on every screen. */
 @Composable
-private fun EndBehaviorRow(current: EndBehavior, onSelect: (EndBehavior) -> Unit) {
-    val ui = rememberStrings()
-    val tv = isTelevision()
-    EndBehavior.entries.forEach { value ->
-        val label = ui(when (value) {
-            EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
-            EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
-            EndBehavior.STOP -> UiR.string.end_behavior_stop
-        })
-        if (tv) TvControl(label, compact = true, click = { onSelect(value) })
-        else XButton(onClick = { onSelect(value) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            colors = ButtonDefaults.colors(
-                containerColor = if (current == value) XViewColors.primary.copy(alpha = .22f) else Panel,
-                contentColor = if (current == value) XViewColors.primary else Muted,
-                focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) { Text(label) }
+private fun OverlayChip(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    XButton(onClick = onClick, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = XViewColors.scrim.copy(alpha = .55f),
+            contentColor = if (active) XViewColors.primary else XViewColors.text,
+            disabledContainerColor = XViewColors.scrim.copy(alpha = .35f), disabledContentColor = XViewColors.muted,
+            focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 
-@Composable
-private fun SpeedRow(current: Float, onSelect: (Float) -> Unit) {
-    val tv = isTelevision()
-    PlaybackPolicy.speeds.forEach { value ->
-        if (tv) TvControl(speedText(value), compact = true, click = { onSelect(value) })
-        else XButton(onClick = { onSelect(value) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            colors = ButtonDefaults.colors(
-                containerColor = if (current == value) XViewColors.primary.copy(alpha = .22f) else Panel,
-                contentColor = if (current == value) XViewColors.primary else Muted,
-                focusedContainerColor = XViewColors.primary, focusedContentColor = XViewColors.background)) { Text(speedText(value)) }
+internal fun qualityLabel(ui: UiStrings, variant: VideoVariant): String {
+    val resolution = Regex("/(\\d{2,4})x(\\d{2,4})/").find(variant.url)?.groupValues?.get(2)
+    return resolution?.let { ui(UiR.string.quality_resolution, it) } ?: ui(UiR.string.quality_bitrate, (variant.bitrate ?: 0) / 1000)
+}
+
+internal fun endBehaviorLabel(ui: UiStrings, value: EndBehavior): String = ui(when (value) {
+    EndBehavior.AUTO_NEXT -> UiR.string.end_behavior_auto
+    EndBehavior.LOOP_ONE -> UiR.string.end_behavior_loop
+    EndBehavior.STOP -> UiR.string.end_behavior_stop
+})
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+/** Hide system bars while the phone player is open. */
+private fun applyImmersive(window: android.view.Window, enabled: Boolean) {
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        window.setDecorFitsSystemWindows(!enabled)
+        val controller = window.insetsController
+        if (enabled) {
+            controller?.hide(android.view.WindowInsets.Type.systemBars())
+            controller?.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            controller?.show(android.view.WindowInsets.Type.systemBars())
+            controller?.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_DEFAULT
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (enabled) {
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        } else android.view.View.SYSTEM_UI_FLAG_VISIBLE
     }
 }
 

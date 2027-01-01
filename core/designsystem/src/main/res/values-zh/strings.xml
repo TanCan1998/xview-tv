@@ -201,4 +201,13 @@
     <string name="resumed_from">已从 %1$s 续播</string>
     <string name="hls_fallback">已切换到 MP4 播放</string>
     <string name="retry_playback">重试</string>
+
+    <string name="caption_expand">简介</string>
+    <string name="caption_hide">收起简介</string>
+    <string name="show_original">查看原文</string>
+    <string name="show_translation">查看译文</string>
+    <string name="rotate_landscape">横屏</string>
+    <string name="rotate_portrait">竖屏</string>
+    <string name="tv_seek_preview">%1$s → %2$s</string>
+    <string name="playback_speed_title">倍速</string>
 </resources>
